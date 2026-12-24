@@ -14,6 +14,7 @@ from bot.handlers.arabic_commands import is_bot_admin_id
 from bot.excel_import import import_questions_from_excel
 from bot.handlers.quiz import run_exam, is_exam_active, stop_exam, post_static_questions
 from bot.points import get_leaderboard, get_badge
+from bot import moderation
 from scheduler import schedule_message
 
 router = Router()
@@ -1077,6 +1078,7 @@ ACTION_LABELS = {
     "pin": "📌 تثبيت", "unpin": "📍 إلغاء تثبيت", "lock": "🔒 قفل", "unlock": "🔓 فتح",
     "filter_add": "🚫➕ إضافة كلمة ممنوعة", "filter_del": "🚫➖ حذف كلمة ممنوعة",
     "note_add": "🗒➕ إضافة ملاحظة", "note_del": "🗒➖ حذف ملاحظة", "broadcast": "📢 إرسال فوري",
+    "restrict": "🚷 تقييد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
 }
 
 
@@ -1397,29 +1399,22 @@ async def handle_pending_text(message: Message):
 
         chat_id = pending["chat_id"]
         mod_action = pending["mod_action"]
-        NO_PERMS_MOD = ChatPermissions(
-            can_send_messages=False, can_send_media_messages=False,
-            can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False,
-        )
-        FULL_PERMS_MOD = ChatPermissions(
-            can_send_messages=True, can_send_media_messages=True,
-            can_send_polls=True, can_send_other_messages=True, can_add_web_page_previews=True,
-        )
+        actor = message.from_user
+        shown = target_name or target_id
         try:
             if mod_action == "ban":
-                await message.bot.ban_chat_member(chat_id, target_id)
-                result_text = f"🚫 تم حظر {target_name or target_id}."
+                await moderation.ban_user(message.bot, chat_id, actor, target_id, target_name, details="من لوحة الخاص")
+                result_text = f"🚫 تم حظر {shown}."
             elif mod_action == "unban":
-                await message.bot.unban_chat_member(chat_id, target_id)
-                result_text = f"✅ تم رفع الحظر عن {target_name or target_id}."
+                await moderation.unban_user(message.bot, chat_id, actor, target_id, target_name)
+                result_text = f"✅ تم رفع الحظر عن {shown}."
             elif mod_action == "mute":
-                await message.bot.restrict_chat_member(chat_id, target_id, NO_PERMS_MOD)
-                result_text = f"🔇 تم كتم {target_name or target_id}."
+                await moderation.mute_user(message.bot, chat_id, actor, target_id, target_name, details_suffix=" (من لوحة الخاص)")
+                result_text = f"🔇 تم كتم {shown}."
             else:  # unmute
-                await message.bot.restrict_chat_member(chat_id, target_id, FULL_PERMS_MOD)
-                result_text = f"🔊 تم فك الكتم عن {target_name or target_id}."
+                await moderation.unmute_user(message.bot, chat_id, actor, target_id, target_name)
+                result_text = f"🔊 تم فك الكتم عن {shown}."
 
-            log_action(chat_id, message.from_user.id, message.from_user.full_name, mod_action, target_id, target_name, details="من لوحة الخاص")
             await message.answer(result_text, reply_markup=kb([[("« القائمة الرئيسية", "m:main")]]))
         except Exception as e:
             await message.answer(f"❌ حصل خطأ: {e}\nتأكد إن البوت أدمن في الجروب ده وإن الآيدي صحيح.")

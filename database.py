@@ -66,6 +66,32 @@ class StudentPoints(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class GroupLock(Base):
+    """قفل مفعّل في جروب معين (روابط، صور، فويسات...). الأقفال القديمة الثلاثة لسه في GroupSettings."""
+    __tablename__ = "group_locks"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    lock_type = Column(String)
+
+
+class GroupVip(Base):
+    """عضو "مميز": مستثنى من الأقفال والفلاتر في جروب معين."""
+    __tablename__ = "group_vips"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    user_id = Column(BigInteger, index=True)
+    name = Column(String, default="")
+
+
+class AutoReply(Base):
+    """رد تلقائي: لو الرسالة فيها الكلمة (trigger) البوت يرد بـ reply."""
+    __tablename__ = "auto_replies"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    trigger = Column(String)
+    reply = Column(Text)
+
+
 class Admin(Base):
     __tablename__ = "admins"
     id = Column(Integer, primary_key=True)

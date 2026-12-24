@@ -3,17 +3,17 @@ from aiogram.types import Message
 from database import get_session, FilterWord, Note, log_action
 from bot.handlers.welcome import get_or_create_settings
 from bot.handlers.arabic_commands import is_group_admin, match_command
+from bot import locks
+from bot.permissions import is_exempt
 
 router = Router()
-
-LOCK_TYPES = {"الروابط": "links", "التوجيه": "forward", "الاستيكرات": "stickers"}
 
 ADDFILTER_WORDS = {"اضف كلمة ممنوعة", "ضيف كلمة ممنوعة"}
 DELFILTER_WORDS = {"احذف كلمة ممنوعة", "امسح كلمة ممنوعة"}
 SAVE_WORDS = {"احفظ", "احفظها"}
 NOTES_WORDS = {"الملاحظات"}
-LOCK_WORDS = {"اقفل"}
-UNLOCK_WORDS = {"افتح"}
+LOCK_WORDS = {"اقفل", "قفل"}
+UNLOCK_WORDS = {"افتح", "فتح"}
 
 CTRL_WORDS = ADDFILTER_WORDS | DELFILTER_WORDS | SAVE_WORDS | NOTES_WORDS | LOCK_WORDS | UNLOCK_WORDS
 
@@ -21,8 +21,12 @@ CTRL_WORDS = ADDFILTER_WORDS | DELFILTER_WORDS | SAVE_WORDS | NOTES_WORDS | LOCK
 def is_filter_command(message: Message) -> bool:
     if not message.text or message.chat.type == "private":
         return False
-    cmd, _ = match_command(message.text, CTRL_WORDS)
-    return cmd is not None
+    cmd, rest = match_command(message.text, CTRL_WORDS)
+    if cmd is None:
+        return False
+    if cmd in LOCK_WORDS | UNLOCK_WORDS:
+        return locks.find_lock_key(rest) is not None
+    return True
 
 
 @router.message(is_filter_command)
@@ -100,38 +104,22 @@ async def filter_control_router(message: Message):
     if cmd in LOCK_WORDS or cmd in UNLOCK_WORDS:
         if not await is_group_admin(message):
             return
-        target_key = LOCK_TYPES.get(rest)
-        if not target_key:
-            await message.reply("استخدم: اقفل الروابط | التوجيه | الاستيكرات (أو افتح بدل اقفل)")
-            return
-        session = get_session()
-        try:
-            settings = get_or_create_settings(session, message.chat.id)
-            setattr(settings, f"lock_{target_key}", cmd in LOCK_WORDS)
-            session.commit()
-            action = "قفل" if cmd in LOCK_WORDS else "فتح"
-            log_action(message.chat.id, message.from_user.id, message.from_user.full_name, "lock" if cmd in LOCK_WORDS else "unlock", details=rest)
-            await message.reply(f"{'🔒' if cmd in LOCK_WORDS else '🔓'} تم {action}: {rest}")
-        finally:
-            session.close()
+        key = locks.find_lock_key(rest)
+        locking = cmd in LOCK_WORDS
+        locks.set_lock(message.chat.id, key, locking)
+        label = locks.LOCKS[key]
+        log_action(message.chat.id, message.from_user.id, message.from_user.full_name,
+                   "lock" if locking else "unlock", details=label)
+        await message.reply(f"{'🔒' if locking else '🔓'} تم {'قفل' if locking else 'فتح'}: {label}")
         return
 
 
-# هاندلر عام لأي رسالة نصية عادية عشان يطبق القفل ويرد على الملاحظات والفلاتر
+# هاندلر عام لأي رسالة نصية: الملاحظات (#كلمة) والكلمات الممنوعة.
+# أقفال الروابط/التوجيه/الملصقات وغيرها بتتطبق في LockEnforcerMiddleware قبل ما توصل هنا.
 @router.message(F.text, F.chat.type != "private")
 async def handle_text(message: Message):
     session = get_session()
     try:
-        settings = get_or_create_settings(session, message.chat.id)
-
-        if settings.lock_links and ("http://" in message.text or "https://" in message.text or "t.me/" in message.text):
-            if not await is_group_admin(message):
-                try:
-                    await message.delete()
-                except Exception:
-                    pass
-                return
-
         if message.text.startswith("#"):
             keyword = message.text[1:].strip().lower()
             note = session.query(Note).filter_by(chat_id=message.chat.id, keyword=keyword).first()
@@ -143,6 +131,8 @@ async def handle_text(message: Message):
         low = message.text.lower()
         for f in filters_:
             if f.trigger in low:
+                if message.from_user and await is_exempt(message.bot, message.chat.id, message.from_user.id):
+                    return  # المشرفين والمميزين مستثنين من الكلمات الممنوعة
                 try:
                     await message.delete()
                 except Exception:
@@ -150,33 +140,5 @@ async def handle_text(message: Message):
                 if f.reply:
                     await message.answer(f.reply)
                 return
-    finally:
-        session.close()
-
-
-@router.message(F.forward_date, F.chat.type != "private")
-async def handle_forward(message: Message):
-    session = get_session()
-    try:
-        settings = get_or_create_settings(session, message.chat.id)
-        if settings.lock_forward and not await is_group_admin(message):
-            try:
-                await message.delete()
-            except Exception:
-                pass
-    finally:
-        session.close()
-
-
-@router.message(F.sticker, F.chat.type != "private")
-async def handle_sticker(message: Message):
-    session = get_session()
-    try:
-        settings = get_or_create_settings(session, message.chat.id)
-        if settings.lock_stickers and not await is_group_admin(message):
-            try:
-                await message.delete()
-            except Exception:
-                pass
     finally:
         session.close()
