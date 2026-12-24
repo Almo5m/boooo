@@ -5,7 +5,7 @@ from aiogram import Router
 from aiogram.types import Message
 
 from database import log_action
-from bot import auto_replies
+from bot import auto_replies, features
 from bot.handlers.arabic_commands import is_group_admin, match_command
 
 router = Router()
@@ -69,6 +69,8 @@ def match_auto_reply(message: Message) -> dict | bool:
     if message.chat.type == "private" or not message.text:
         return False
     if message.from_user and message.from_user.is_bot:
+        return False
+    if not features.is_enabled(message.chat.id, "replies"):
         return False
     reply = auto_replies.find_reply(message.chat.id, message.text)
     return {"reply_text": reply} if reply else False

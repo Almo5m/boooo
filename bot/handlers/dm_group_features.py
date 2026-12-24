@@ -6,7 +6,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, Message
 
 from database import log_action
-from bot import locks, auto_replies
+from bot import auto_replies, features, locks
 from bot.handlers.dm_common import PENDING, kb, admin_only, user_from_input
 from bot.permissions import is_bot_admin_id, add_vip, remove_vip, list_vips
 
@@ -61,6 +61,40 @@ async def cb_lock_toggle(callback: CallbackQuery):
     log_action(chat_id, callback.from_user.id, callback.from_user.full_name,
                "lock" if locking else "unlock", details=locks.LOCKS[key])
     await render_locks(callback, chat_id)
+    await callback.answer()
+
+
+# ---------------- الميزات ----------------
+
+async def render_features(callback: CallbackQuery, chat_id: int):
+    rows = [
+        [(f"{'✅' if features.is_enabled(chat_id, key) else '⬜'} {name}", f"m:feat_t:{key}:{chat_id}")]
+        for key, (name, _) in features.FEATURES.items()
+    ]
+    rows.append(_back(chat_id))
+    await _edit(callback, "🧩 <b>الميزات</b>", rows)
+
+
+@router.callback_query(F.data.startswith("m:features:"))
+@admin_only
+async def cb_features(callback: CallbackQuery):
+    await render_features(callback, int(callback.data.split(":")[2]))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("m:feat_t:"))
+@admin_only
+async def cb_feature_toggle(callback: CallbackQuery):
+    _, _, key, raw_chat_id = callback.data.split(":")
+    chat_id = int(raw_chat_id)
+    if key not in features.FEATURES:
+        await callback.answer("ميزة غير معروفة.", show_alert=True)
+        return
+    enabled = not features.is_enabled(chat_id, key)
+    features.set_enabled(chat_id, key, enabled)
+    log_action(chat_id, callback.from_user.id, callback.from_user.full_name,
+               "feature_on" if enabled else "feature_off", details=features.FEATURES[key][0])
+    await render_features(callback, chat_id)
     await callback.answer()
 
 

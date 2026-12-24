@@ -220,3 +220,22 @@ def log_action(chat_id, actor_id, actor_name, action, target_id=None, target_nam
         session.commit()
     finally:
         session.close()
+
+
+class GroupFeature(Base):
+    """ميزة اتغيّرت حالتها في جروب معين (الترحيب ليه عمود خاص في GroupSettings)."""
+    __tablename__ = "group_features"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    name = Column(String)
+    enabled = Column(Boolean, default=True)
+
+
+class PendingCaptcha(Base):
+    """عضو جديد لسه ماأكدش إنه مش بوت. متخزن عشان المهلة تفضل شغالة بعد إعادة التشغيل."""
+    __tablename__ = "pending_captchas"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    user_id = Column(BigInteger, index=True)
+    message_id = Column(BigInteger)
+    expires_at = Column(DateTime)

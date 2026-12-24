@@ -1,8 +1,8 @@
 import html
 from aiogram import Router
-from aiogram.types import ChatMemberUpdated
+from aiogram.types import ChatMemberUpdated, User
 from database import get_session, GroupSettings
-from bot import locks
+from bot import captcha, features, locks
 from bot.permissions import is_exempt
 
 router = Router()
@@ -37,11 +37,23 @@ async def on_member_join(event: ChatMemberUpdated):
                 pass
             return
 
+    if not joined.is_bot and features.is_enabled(event.chat.id, "captcha"):
+        adder = event.from_user
+        added_by_admin = bool(adder) and adder.id != joined.id and await is_exempt(event.bot, event.chat.id, adder.id)
+        # الترحيب بيتبعت بعد ما يعدّي التحقق
+        if not added_by_admin and await captcha.start(event.bot, event.chat.id, joined):
+            return
+
+    await send_welcome(event.bot, event.chat.id, joined)
+
+
+async def send_welcome(bot, chat_id: int, user: User):
     session = get_session()
     try:
-        settings = get_or_create_settings(session, event.chat.id)
-        if settings.welcome_enabled:
-            text = settings.welcome_text.replace("{name}", html.escape(joined.full_name))
-            await event.bot.send_message(event.chat.id, text)
+        settings = get_or_create_settings(session, chat_id)
+        if not settings.welcome_enabled:
+            return
+        text = settings.welcome_text.replace("{name}", html.escape(user.full_name))
     finally:
         session.close()
+    await bot.send_message(chat_id, text)

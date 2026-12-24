@@ -7,7 +7,7 @@ from sqlalchemy import func
 from database import get_session, Warning, BotUser, log_action
 from bot.handlers.welcome import get_or_create_settings
 from bot.permissions import is_bot_admin_id, add_vip, remove_vip, list_vips
-from bot import moderation
+from bot import features, moderation
 
 router = Router()
 esc = html.escape
@@ -329,6 +329,9 @@ async def _run_admin_command(message: Message, cmd: str, rest: str, actor, bot, 
         removed = remove_vip(chat_id, target.id)
         await message.reply(f"✅ {name} مبقاش مميز." if removed else f"{name} مش مميز أصلًا.")
     elif cmd in WARN_WORDS:
+        if not features.is_enabled(chat_id, "warnings"):
+            await message.reply("التحذير متعطل. اكتب: تفعيل التحذير")
+            return
         await _warn(message, actor, bot, chat_id, target, args.strip() or "بدون سبب محدد")
     elif cmd in RESET_WARNS_WORDS:
         session = get_session()

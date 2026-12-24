@@ -4,6 +4,7 @@ from aiogram.exceptions import TelegramBadRequest
 from bot.ai_engine import get_ai_reply, BOT_PERSONA_NAME
 from bot.formatting import format_ai_reply, to_plain
 from bot.text_utils import contains_phrase
+from bot import features
 
 router = Router()
 
@@ -28,6 +29,8 @@ def _is_direct_question(text: str) -> bool:
 
 async def is_ai_trigger(message: Message) -> bool:
     if not message.text:
+        return False
+    if message.chat.type != "private" and not features.is_enabled(message.chat.id, "ai"):
         return False
 
     # رد على رسالة البوت نفسه

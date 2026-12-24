@@ -757,13 +757,11 @@ async def render_group_settings(callback: CallbackQuery, chat_id: int):
             f"👋 الترحيب:\n{html.escape(g.welcome_text[:200])}\n\n"
             f"⚠️ حد التحذيرات: {g.max_warnings}"
         )
-        on, off = "✅", "⬜"
         rows = [
             [("✏️ تعديل القوانين", f"m:edit_rules:{chat_id}")],
             [("✏️ تعديل الترحيب", f"m:edit_welcome:{chat_id}")],
-            [(f"{on if g.welcome_enabled else off} الترحيب مفعّل", f"m:toggle:welcome_enabled:{chat_id}")],
             [("🔒 الأقفال", f"m:locks:{chat_id}"), ("⭐ المميزين", f"m:vips:{chat_id}")],
-            [("💬 الردود التلقائية", f"m:replies:{chat_id}")],
+            [("💬 الردود التلقائية", f"m:replies:{chat_id}"), ("🧩 الميزات", f"m:features:{chat_id}")],
             [("🚫 الكلمات الممنوعة", f"m:filters:{chat_id}"), ("🗒 الملاحظات", f"m:notes:{chat_id}")],
             [("⚠️ تحذيرات الطلاب", f"m:warnings:{chat_id}")],
             [("« رجوع", "m:settings")],
@@ -777,24 +775,6 @@ async def render_group_settings(callback: CallbackQuery, chat_id: int):
 @admin_only
 async def cb_group_settings(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
-    await render_group_settings(callback, chat_id)
-    await callback.answer()
-
-
-@router.callback_query(F.data.startswith("m:toggle:"))
-@admin_only
-async def cb_toggle_setting(callback: CallbackQuery):
-    _, _, field, chat_id = callback.data.split(":")
-    chat_id = int(chat_id)
-    session = get_session()
-    try:
-        g = session.query(GroupSettings).filter_by(chat_id=chat_id).first()
-        if g:
-            setattr(g, field, not getattr(g, field))
-            session.commit()
-            log_action(chat_id, callback.from_user.id, callback.from_user.full_name, "lock" if getattr(g, field) else "unlock", details=field)
-    finally:
-        session.close()
     await render_group_settings(callback, chat_id)
     await callback.answer()
 
@@ -1061,7 +1041,7 @@ ACTION_LABELS = {
     "filter_add": "🚫➕ إضافة كلمة ممنوعة", "filter_del": "🚫➖ حذف كلمة ممنوعة",
     "note_add": "🗒➕ إضافة ملاحظة", "note_del": "🗒➖ حذف ملاحظة", "broadcast": "📢 إرسال فوري",
     "restrict": "🚷 تقييد", "vip_add": "⭐➕ إضافة مميز", "vip_del": "⭐➖ حذف مميز",
-    "reply_add": "💬➕ إضافة رد", "reply_del": "💬➖ حذف رد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
+    "feature_on": "🧩 تفعيل ميزة", "feature_off": "🧩 تعطيل ميزة", "reply_add": "💬➕ إضافة رد", "reply_del": "💬➖ حذف رد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
 }
 
 

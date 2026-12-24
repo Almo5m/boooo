@@ -1,10 +1,12 @@
 import datetime
+from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from database import get_session, ScheduledMessage
 
-scheduler = AsyncIOScheduler()
+CAIRO = ZoneInfo("Africa/Cairo")
+scheduler = AsyncIOScheduler(timezone=datetime.timezone.utc)
 
 
 async def _send_scheduled(bot, message_id: int):
@@ -36,10 +38,10 @@ def schedule_message(bot, sched_msg: ScheduledMessage):
         parts = sched_msg.cron_expr.split()
         if len(parts) == 5:
             minute, hour, day, month, dow = parts
-            trigger = CronTrigger(minute=minute, hour=hour, day=day, month=month, day_of_week=dow)
+            trigger = CronTrigger(minute=minute, hour=hour, day=day, month=month, day_of_week=dow, timezone=CAIRO)
             scheduler.add_job(_send_scheduled, trigger, args=[bot, sched_msg.id], id=job_id)
     elif sched_msg.run_at and sched_msg.run_at > datetime.datetime.utcnow():
-        trigger = DateTrigger(run_date=sched_msg.run_at)
+        trigger = DateTrigger(run_date=sched_msg.run_at, timezone=datetime.timezone.utc)
         scheduler.add_job(_send_scheduled, trigger, args=[bot, sched_msg.id], id=job_id)
 
 
