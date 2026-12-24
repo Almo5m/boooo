@@ -1,10 +1,8 @@
 from aiogram import Router, F
 from aiogram.types import Message
 from database import get_session, FilterWord, Note, log_action
-from bot.handlers.welcome import get_or_create_settings
 from bot.handlers.arabic_commands import is_group_admin, match_command
 from bot import locks
-from bot.permissions import is_exempt
 
 router = Router()
 
@@ -114,31 +112,14 @@ async def filter_control_router(message: Message):
         return
 
 
-# هاندلر عام لأي رسالة نصية: الملاحظات (#كلمة) والكلمات الممنوعة.
-# أقفال الروابط/التوجيه/الملصقات وغيرها بتتطبق في LockEnforcerMiddleware قبل ما توصل هنا.
-@router.message(F.text, F.chat.type != "private")
-async def handle_text(message: Message):
+# استدعاء الملاحظات (#كلمة). الأقفال والكلمات الممنوعة بتتطبق في الميدل وير.
+@router.message(F.text.startswith("#"), F.chat.type != "private")
+async def send_note(message: Message):
+    keyword = message.text[1:].strip().lower()
     session = get_session()
     try:
-        if message.text.startswith("#"):
-            keyword = message.text[1:].strip().lower()
-            note = session.query(Note).filter_by(chat_id=message.chat.id, keyword=keyword).first()
-            if note:
-                await message.reply(note.content)
-                return
-
-        filters_ = session.query(FilterWord).filter_by(chat_id=message.chat.id).all()
-        low = message.text.lower()
-        for f in filters_:
-            if f.trigger in low:
-                if message.from_user and await is_exempt(message.bot, message.chat.id, message.from_user.id):
-                    return  # المشرفين والمميزين مستثنين من الكلمات الممنوعة
-                try:
-                    await message.delete()
-                except Exception:
-                    pass
-                if f.reply:
-                    await message.answer(f.reply)
-                return
+        note = session.query(Note).filter_by(chat_id=message.chat.id, keyword=keyword).first()
     finally:
         session.close()
+    if note:
+        await message.reply(note.content)

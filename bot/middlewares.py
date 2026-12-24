@@ -1,9 +1,11 @@
 import datetime
+import html
 from typing import Any, Awaitable, Callable, Dict
 from aiogram import BaseMiddleware
 from aiogram.types import Message
 from database import get_session, GroupSettings, BotUser
 from bot import locks
+from bot.word_filter import find_banned_word
 from bot.permissions import is_exempt
 
 
@@ -77,6 +79,16 @@ class LockEnforcerMiddleware(BaseMiddleware):
                     except Exception:
                         pass  # البوت مش أدمن أو الرسالة اتمسحت بالفعل
                     return None
+
+            banned = find_banned_word(event.chat.id, event.text or event.caption or "")
+            if banned and not await self._is_exempt(event):
+                try:
+                    await event.bot.delete_message(event.chat.id, event.message_id)
+                except Exception:
+                    pass
+                if banned.reply:
+                    await event.bot.send_message(event.chat.id, html.escape(banned.reply))
+                return None
         return await handler(event, data)
 
     @staticmethod

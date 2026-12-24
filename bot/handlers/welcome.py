@@ -1,6 +1,6 @@
 import html
 from aiogram import Router
-from aiogram.types import ChatMemberUpdated, Message
+from aiogram.types import ChatMemberUpdated
 from database import get_session, GroupSettings
 from bot import locks
 from bot.permissions import is_exempt

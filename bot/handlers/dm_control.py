@@ -1,8 +1,9 @@
-import json
 import datetime
+import html
+import json
 from aiogram import Router, F
 from aiogram.types import (
-    Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, Document, ChatPermissions,
+    Message, CallbackQuery, InlineKeyboardMarkup, Document,
 )
 from aiogram.filters import Command
 
@@ -10,7 +11,8 @@ from database import (
     get_session, Subject, Question, Exam, ScheduledMessage, GroupSettings, Admin, ExamResult, BotUser,
     ActivityLog, Warning, log_action, FilterWord, Note,
 )
-from bot.handlers.arabic_commands import is_bot_admin_id
+from bot.permissions import is_bot_admin_id
+from bot.handlers.dm_common import PENDING, kb, admin_only, user_from_input
 from bot.excel_import import import_questions_from_excel
 from bot.handlers.quiz import run_exam, is_exam_active, stop_exam, post_static_questions
 from bot.points import get_leaderboard, get_badge
@@ -18,16 +20,6 @@ from bot import moderation
 from scheduler import schedule_message
 
 router = Router()
-
-# حالة بسيطة في الذاكرة لتتبع خطوة كل مستخدم وسط عملية بترد بنص حر (اسم مادة، محتوى رسالة...)
-PENDING = {}
-
-
-def kb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows
-    ])
-
 
 def group_label(g: GroupSettings) -> str:
     return g.title if g.title else f"جروب {g.chat_id}"
@@ -64,6 +56,7 @@ async def dm_start(message: Message):
 
 
 @router.message(Command("لوحة"))
+@router.message(F.text == "لوحة", F.chat.type == "private")
 async def dm_panel_cmd(message: Message):
     if message.chat.type != "private" or not is_bot_admin_id(message.from_user.id):
         return
@@ -71,18 +64,8 @@ async def dm_panel_cmd(message: Message):
     await show_main_menu(message)
 
 
-def _admin_only_callback(func):
-    async def wrapper(callback: CallbackQuery):
-        if not is_bot_admin_id(callback.from_user.id):
-            await callback.answer("مش من صلاحياتك 🙏", show_alert=True)
-            return
-        await func(callback)
-    wrapper.__name__ = func.__name__
-    return wrapper
-
-
 @router.callback_query(F.data == "m:main")
-@_admin_only_callback
+@admin_only
 async def cb_main(callback: CallbackQuery):
     PENDING.pop(callback.from_user.id, None)
     await show_main_menu(callback)
@@ -92,7 +75,7 @@ async def cb_main(callback: CallbackQuery):
 # ---------------- المواد ----------------
 
 @router.callback_query(F.data == "m:subjects")
-@_admin_only_callback
+@admin_only
 async def cb_subjects(callback: CallbackQuery):
     session = get_session()
     try:
@@ -114,7 +97,7 @@ async def cb_noop(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:del_subject:"))
-@_admin_only_callback
+@admin_only
 async def cb_del_subject(callback: CallbackQuery):
     subject_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -130,7 +113,7 @@ async def cb_del_subject(callback: CallbackQuery):
 
 
 @router.callback_query(F.data == "m:add_subject")
-@_admin_only_callback
+@admin_only
 async def cb_add_subject(callback: CallbackQuery):
     PENDING[callback.from_user.id] = {"action": "add_subject"}
     await callback.message.edit_text(
@@ -143,7 +126,7 @@ async def cb_add_subject(callback: CallbackQuery):
 # ---------------- الأسئلة ----------------
 
 @router.callback_query(F.data == "m:questions")
-@_admin_only_callback
+@admin_only
 async def cb_questions(callback: CallbackQuery):
     session = get_session()
     try:
@@ -176,7 +159,7 @@ async def render_subject_questions(callback: CallbackQuery, subject_id: int):
         for q in subj.questions[:30]:
             rows.append([(q.text[:35], "m:noop"), ("✏️", f"m:q_edit:{q.id}"), ("🗑", f"m:q_del:{q.id}")])
         rows.append([("« رجوع", "m:questions")])
-        text = f"❓ <b>أسئلة مادة {subj.name}</b> ({len(subj.questions)})"
+        text = f"❓ <b>أسئلة مادة {html.escape(subj.name)}</b> ({len(subj.questions)})"
         if len(subj.questions) > 30:
             text += "\n(عرض أول ٣٠ سؤال بس)"
         await callback.message.edit_text(text, reply_markup=kb(rows))
@@ -185,7 +168,7 @@ async def render_subject_questions(callback: CallbackQuery, subject_id: int):
 
 
 @router.callback_query(F.data.startswith("m:subj_questions:"))
-@_admin_only_callback
+@admin_only
 async def cb_subj_questions(callback: CallbackQuery):
     subject_id = int(callback.data.split(":")[2])
     await render_subject_questions(callback, subject_id)
@@ -193,7 +176,7 @@ async def cb_subj_questions(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:q_del:"))
-@_admin_only_callback
+@admin_only
 async def cb_q_del(callback: CallbackQuery):
     question_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -213,7 +196,7 @@ async def cb_q_del(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:upload:"))
-@_admin_only_callback
+@admin_only
 async def cb_upload(callback: CallbackQuery):
     subject_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "upload_questions", "subject_id": subject_id}
@@ -227,7 +210,7 @@ async def cb_upload(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:new_question:"))
-@_admin_only_callback
+@admin_only
 async def cb_new_question(callback: CallbackQuery):
     subject_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "q_text", "mode": "new", "subject_id": subject_id}
@@ -239,7 +222,7 @@ async def cb_new_question(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:q_edit:"))
-@_admin_only_callback
+@admin_only
 async def cb_q_edit(callback: CallbackQuery):
     question_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -250,7 +233,7 @@ async def cb_q_edit(callback: CallbackQuery):
             return
         PENDING[callback.from_user.id] = {"action": "q_text", "mode": "edit", "question_id": question_id, "subject_id": q.subject_id}
         await callback.message.edit_text(
-            f"النص الحالي: {q.text}\n\nاكتب نص السؤال الجديد:",
+            f"النص الحالي: {html.escape(q.text)}\n\nاكتب نص السؤال الجديد:",
             reply_markup=kb([[("« إلغاء", f"m:subj_questions:{q.subject_id}")]]),
         )
     finally:
@@ -288,7 +271,7 @@ async def handle_document_upload(message: Message):
 # ---------------- الاختبارات ----------------
 
 @router.callback_query(F.data == "m:exams")
-@_admin_only_callback
+@admin_only
 async def cb_exams(callback: CallbackQuery):
     session = get_session()
     try:
@@ -332,7 +315,7 @@ async def cb_exams(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:stopexam:"))
-@_admin_only_callback
+@admin_only
 async def cb_stop_exam(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     stopped = stop_exam(chat_id)
@@ -341,7 +324,7 @@ async def cb_stop_exam(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:startexam:"))
-@_admin_only_callback
+@admin_only
 async def cb_start_exam_pick_group(callback: CallbackQuery):
     exam_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -363,7 +346,7 @@ async def cb_start_exam_pick_group(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:startexam_go:"))
-@_admin_only_callback
+@admin_only
 async def cb_start_exam_go(callback: CallbackQuery):
     _, _, exam_id, chat_id = callback.data.split(":")
     await callback.message.edit_text("🚀 جاري تشغيل الاختبار في الجروب...")
@@ -373,7 +356,7 @@ async def cb_start_exam_go(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:staticexam:"))
-@_admin_only_callback
+@admin_only
 async def cb_static_exam_pick_group(callback: CallbackQuery):
     exam_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -395,7 +378,7 @@ async def cb_static_exam_pick_group(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:staticexam_go:"))
-@_admin_only_callback
+@admin_only
 async def cb_static_exam_go(callback: CallbackQuery):
     _, _, exam_id, chat_id = callback.data.split(":")
     await callback.message.edit_text("📤 جاري نشر الأسئلة...")
@@ -405,7 +388,7 @@ async def cb_static_exam_go(callback: CallbackQuery):
 
 
 @router.callback_query(F.data == "m:new_exam")
-@_admin_only_callback
+@admin_only
 async def cb_new_exam(callback: CallbackQuery):
     session = get_session()
     try:
@@ -422,7 +405,7 @@ async def cb_new_exam(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:new_exam_subj:"))
-@_admin_only_callback
+@admin_only
 async def cb_new_exam_subj(callback: CallbackQuery):
     raw = callback.data.split(":")[2]
     subject_id = None if raw == "all" else int(raw)
@@ -432,7 +415,7 @@ async def cb_new_exam_subj(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:exam_edit:"))
-@_admin_only_callback
+@admin_only
 async def cb_exam_edit(callback: CallbackQuery):
     exam_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -450,7 +433,7 @@ async def cb_exam_edit(callback: CallbackQuery):
             "selected": set(json.loads(exam.question_ids)),
         }
         await callback.message.edit_text(
-            f"العنوان الحالي: {exam.title}\n\nاكتب عنوان جديد، أو ابعت - عشان تسيبه زي ما هو:",
+            f"العنوان الحالي: {html.escape(exam.title)}\n\nاكتب عنوان جديد، أو ابعت - عشان تسيبه زي ما هو:",
             reply_markup=kb([[("« إلغاء", "m:exams")]]),
         )
     finally:
@@ -459,7 +442,7 @@ async def cb_exam_edit(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:exam_del:"))
-@_admin_only_callback
+@admin_only
 async def cb_exam_del(callback: CallbackQuery):
     exam_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -492,7 +475,7 @@ def render_exam_picker(user_id: int):
         rows.append([("« إلغاء", "m:exams")])
         text = (
             f"اختار الأسئلة (دوس تحدد/تشيل):\n"
-            f"العنوان: {pending['title']} — الوقت لكل سؤال: {pending['time']} ثانية"
+            f"العنوان: {html.escape(pending['title'])} — الوقت لكل سؤال: {pending['time']} ثانية"
         )
         return text, kb(rows)
     finally:
@@ -500,7 +483,7 @@ def render_exam_picker(user_id: int):
 
 
 @router.callback_query(F.data.startswith("m:examq_toggle:"))
-@_admin_only_callback
+@admin_only
 async def cb_examq_toggle(callback: CallbackQuery):
     question_id = int(callback.data.split(":")[2])
     pending = PENDING.get(callback.from_user.id)
@@ -517,7 +500,7 @@ async def cb_examq_toggle(callback: CallbackQuery):
 
 
 @router.callback_query(F.data == "m:examq_save")
-@_admin_only_callback
+@admin_only
 async def cb_examq_save(callback: CallbackQuery):
     pending = PENDING.get(callback.from_user.id)
     if not pending or pending.get("action") != "exam_picker":
@@ -554,7 +537,7 @@ async def cb_examq_save(callback: CallbackQuery):
 # ---------------- الجدولة ----------------
 
 @router.callback_query(F.data == "m:schedule")
-@_admin_only_callback
+@admin_only
 async def cb_schedule(callback: CallbackQuery):
     session = get_session()
     try:
@@ -574,7 +557,7 @@ async def cb_schedule(callback: CallbackQuery):
 
 
 @router.callback_query(F.data == "m:add_schedule")
-@_admin_only_callback
+@admin_only
 async def cb_add_schedule(callback: CallbackQuery):
     session = get_session()
     try:
@@ -595,7 +578,7 @@ async def cb_add_schedule(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:sched_group:"))
-@_admin_only_callback
+@admin_only
 async def cb_sched_group(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "schedule_content", "chat_id": chat_id}
@@ -612,7 +595,7 @@ TIMING_OPTIONS = [
 
 
 @router.callback_query(F.data.startswith("m:sched_when:"))
-@_admin_only_callback
+@admin_only
 async def cb_sched_when(callback: CallbackQuery):
     minutes = int(callback.data.split(":")[2])
     pending = PENDING.get(callback.from_user.id)
@@ -639,7 +622,7 @@ async def cb_sched_when(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:sched_del:"))
-@_admin_only_callback
+@admin_only
 async def cb_sched_del(callback: CallbackQuery):
     msg_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -657,7 +640,7 @@ async def cb_sched_del(callback: CallbackQuery):
 # ---------------- إرسال فوري (Broadcast) ----------------
 
 @router.callback_query(F.data == "m:broadcast")
-@_admin_only_callback
+@admin_only
 async def cb_broadcast(callback: CallbackQuery):
     session = get_session()
     try:
@@ -678,7 +661,7 @@ async def cb_broadcast(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:broadcast_group:"))
-@_admin_only_callback
+@admin_only
 async def cb_broadcast_group(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "broadcast_content", "chat_id": chat_id}
@@ -692,7 +675,7 @@ async def cb_broadcast_group(callback: CallbackQuery):
 # ---------------- المشرفين ----------------
 
 @router.callback_query(F.data == "m:admins")
-@_admin_only_callback
+@admin_only
 async def cb_admins(callback: CallbackQuery):
     from bot.bot import OWNER_IDS
     session = get_session()
@@ -701,7 +684,7 @@ async def cb_admins(callback: CallbackQuery):
         lines = ["👥 <b>المشرفين الحاليين:</b>\n"]
         lines.append(f"👑 المالك: {', '.join(str(x) for x in OWNER_IDS)}")
         for a in admins:
-            lines.append(f"• {a.name or a.user_id} (ID: {a.user_id})")
+            lines.append(f"• {html.escape(a.name or str(a.user_id))} (ID: {a.user_id})")
         rows = [[("➕ إضافة مشرف", "m:add_admin")]]
         for a in admins:
             rows.append([(f"🗑 حذف {a.name or a.user_id}", f"m:del_admin:{a.user_id}")])
@@ -713,7 +696,7 @@ async def cb_admins(callback: CallbackQuery):
 
 
 @router.callback_query(F.data == "m:add_admin")
-@_admin_only_callback
+@admin_only
 async def cb_add_admin(callback: CallbackQuery):
     PENDING[callback.from_user.id] = {"action": "add_admin"}
     await callback.message.edit_text(
@@ -725,7 +708,7 @@ async def cb_add_admin(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:del_admin:"))
-@_admin_only_callback
+@admin_only
 async def cb_del_admin(callback: CallbackQuery):
     user_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -741,7 +724,7 @@ async def cb_del_admin(callback: CallbackQuery):
 # ---------------- إعدادات الجروبات ----------------
 
 @router.callback_query(F.data == "m:settings")
-@_admin_only_callback
+@admin_only
 async def cb_settings(callback: CallbackQuery):
     session = get_session()
     try:
@@ -769,9 +752,9 @@ async def render_group_settings(callback: CallbackQuery, chat_id: int):
             await callback.message.edit_text("الجروب مش موجود.", reply_markup=kb([[("« رجوع", "m:settings")]]))
             return
         text = (
-            f"⚙️ <b>إعدادات {group_label(g)}</b>\n\n"
-            f"📜 القوانين:\n{g.rules_text[:200]}\n\n"
-            f"👋 الترحيب:\n{g.welcome_text[:200]}\n\n"
+            f"⚙️ <b>إعدادات {html.escape(group_label(g))}</b>\n\n"
+            f"📜 القوانين:\n{html.escape(g.rules_text[:200])}\n\n"
+            f"👋 الترحيب:\n{html.escape(g.welcome_text[:200])}\n\n"
             f"⚠️ حد التحذيرات: {g.max_warnings}"
         )
         on, off = "✅", "⬜"
@@ -779,9 +762,8 @@ async def render_group_settings(callback: CallbackQuery, chat_id: int):
             [("✏️ تعديل القوانين", f"m:edit_rules:{chat_id}")],
             [("✏️ تعديل الترحيب", f"m:edit_welcome:{chat_id}")],
             [(f"{on if g.welcome_enabled else off} الترحيب مفعّل", f"m:toggle:welcome_enabled:{chat_id}")],
-            [(f"{on if g.lock_links else off} قفل الروابط", f"m:toggle:lock_links:{chat_id}")],
-            [(f"{on if g.lock_forward else off} قفل التوجيه", f"m:toggle:lock_forward:{chat_id}")],
-            [(f"{on if g.lock_stickers else off} قفل الاستيكرات", f"m:toggle:lock_stickers:{chat_id}")],
+            [("🔒 الأقفال", f"m:locks:{chat_id}"), ("⭐ المميزين", f"m:vips:{chat_id}")],
+            [("💬 الردود التلقائية", f"m:replies:{chat_id}")],
             [("🚫 الكلمات الممنوعة", f"m:filters:{chat_id}"), ("🗒 الملاحظات", f"m:notes:{chat_id}")],
             [("⚠️ تحذيرات الطلاب", f"m:warnings:{chat_id}")],
             [("« رجوع", "m:settings")],
@@ -792,7 +774,7 @@ async def render_group_settings(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:group_settings:"))
-@_admin_only_callback
+@admin_only
 async def cb_group_settings(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     await render_group_settings(callback, chat_id)
@@ -800,7 +782,7 @@ async def cb_group_settings(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:toggle:"))
-@_admin_only_callback
+@admin_only
 async def cb_toggle_setting(callback: CallbackQuery):
     _, _, field, chat_id = callback.data.split(":")
     chat_id = int(chat_id)
@@ -818,7 +800,7 @@ async def cb_toggle_setting(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:edit_rules:"))
-@_admin_only_callback
+@admin_only
 async def cb_edit_rules(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "edit_rules", "chat_id": chat_id}
@@ -827,7 +809,7 @@ async def cb_edit_rules(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:edit_welcome:"))
-@_admin_only_callback
+@admin_only
 async def cb_edit_welcome(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "edit_welcome", "chat_id": chat_id}
@@ -855,7 +837,7 @@ async def render_filters(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:filters:"))
-@_admin_only_callback
+@admin_only
 async def cb_filters(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     await render_filters(callback, chat_id)
@@ -863,7 +845,7 @@ async def cb_filters(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:filter_add:"))
-@_admin_only_callback
+@admin_only
 async def cb_filter_add(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "add_filter_word", "chat_id": chat_id}
@@ -875,7 +857,7 @@ async def cb_filter_add(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:filter_del:"))
-@_admin_only_callback
+@admin_only
 async def cb_filter_del(callback: CallbackQuery):
     _, _, filter_id, chat_id = callback.data.split(":")
     session = get_session()
@@ -908,7 +890,7 @@ async def render_notes(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:notes:"))
-@_admin_only_callback
+@admin_only
 async def cb_notes_list(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     await render_notes(callback, chat_id)
@@ -916,7 +898,7 @@ async def cb_notes_list(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:note_add:"))
-@_admin_only_callback
+@admin_only
 async def cb_note_add(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "add_note", "chat_id": chat_id}
@@ -928,7 +910,7 @@ async def cb_note_add(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:note_del:"))
-@_admin_only_callback
+@admin_only
 async def cb_note_del(callback: CallbackQuery):
     _, _, note_id, chat_id = callback.data.split(":")
     session = get_session()
@@ -964,7 +946,7 @@ async def render_warnings(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:warnings:"))
-@_admin_only_callback
+@admin_only
 async def cb_warnings(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     await render_warnings(callback, chat_id)
@@ -972,7 +954,7 @@ async def cb_warnings(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:warn_reset:"))
-@_admin_only_callback
+@admin_only
 async def cb_warn_reset(callback: CallbackQuery):
     _, _, chat_id, user_id = callback.data.split(":")
     session = get_session()
@@ -989,7 +971,7 @@ async def cb_warn_reset(callback: CallbackQuery):
 # ---------------- الإحصائيات ----------------
 
 @router.callback_query(F.data == "m:stats")
-@_admin_only_callback
+@admin_only
 async def cb_stats(callback: CallbackQuery):
     session = get_session()
     try:
@@ -1011,7 +993,7 @@ async def cb_stats(callback: CallbackQuery):
 # ---------------- المستخدمين ----------------
 
 @router.callback_query(F.data == "m:users")
-@_admin_only_callback
+@admin_only
 async def cb_users(callback: CallbackQuery):
     session = get_session()
     try:
@@ -1021,7 +1003,7 @@ async def cb_users(callback: CallbackQuery):
         lines.append("آخر ٢٠ نشاط:")
         for u in recent:
             uname = f"@{u.username}" if u.username else ""
-            lines.append(f"• {u.name} {uname} — {u.message_count} رسالة".strip())
+            lines.append(f"• {html.escape(u.name or '')} {uname} — {u.message_count} رسالة".strip())
         if not recent:
             lines.append("لسه محدش استخدم البوت.")
         await callback.message.edit_text("\n".join(lines), reply_markup=kb([[("« رجوع", "m:main")]]))
@@ -1033,7 +1015,7 @@ async def cb_users(callback: CallbackQuery):
 # ---------------- نقاط الطلاب ----------------
 
 @router.callback_query(F.data == "m:leaderboard")
-@_admin_only_callback
+@admin_only
 async def cb_leaderboard_pick_group(callback: CallbackQuery):
     session = get_session()
     try:
@@ -1054,7 +1036,7 @@ async def cb_leaderboard_pick_group(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:leaderboard_show:"))
-@_admin_only_callback
+@admin_only
 async def cb_leaderboard_show(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     board = get_leaderboard(chat_id, limit=15)
@@ -1063,7 +1045,7 @@ async def cb_leaderboard_show(callback: CallbackQuery):
     for i, row in enumerate(board):
         medal = medals[i] if i < 3 else f"{i + 1}."
         emoji, _ = get_badge(row.points)
-        lines.append(f"{medal} {row.name} {emoji} — {row.points} نقطة")
+        lines.append(f"{medal} {html.escape(row.name or '')} {emoji} — {row.points} نقطة")
     if not board:
         lines.append("لسه محدش كسب نقاط في الجروب ده.")
     await callback.message.edit_text("\n".join(lines), reply_markup=kb([[("« رجوع", "m:leaderboard")]]))
@@ -1078,12 +1060,13 @@ ACTION_LABELS = {
     "pin": "📌 تثبيت", "unpin": "📍 إلغاء تثبيت", "lock": "🔒 قفل", "unlock": "🔓 فتح",
     "filter_add": "🚫➕ إضافة كلمة ممنوعة", "filter_del": "🚫➖ حذف كلمة ممنوعة",
     "note_add": "🗒➕ إضافة ملاحظة", "note_del": "🗒➖ حذف ملاحظة", "broadcast": "📢 إرسال فوري",
-    "restrict": "🚷 تقييد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
+    "restrict": "🚷 تقييد", "vip_add": "⭐➕ إضافة مميز", "vip_del": "⭐➖ حذف مميز",
+    "reply_add": "💬➕ إضافة رد", "reply_del": "💬➖ حذف رد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
 }
 
 
 @router.callback_query(F.data == "m:activity")
-@_admin_only_callback
+@admin_only
 async def cb_activity(callback: CallbackQuery):
     session = get_session()
     try:
@@ -1092,11 +1075,11 @@ async def cb_activity(callback: CallbackQuery):
         for log in logs:
             label = ACTION_LABELS.get(log.action, log.action)
             when = log.created_at.strftime("%m-%d %H:%M")
-            line = f"{when} — {label} — {log.actor_name}"
+            line = f"{when} — {label} — {html.escape(log.actor_name or '')}"
             if log.target_name:
-                line += f" ← {log.target_name}"
+                line += f" ← {html.escape(log.target_name)}"
             if log.details:
-                line += f" ({log.details})"
+                line += f" ({html.escape(log.details)})"
             lines.append(line)
         if not logs:
             lines.append("لسه مفيش أي نشاط مسجل.")
@@ -1109,7 +1092,7 @@ async def cb_activity(callback: CallbackQuery):
 # ---------------- إدارة سريعة من الخاص (بدون الدخول للجروب) ----------------
 
 @router.callback_query(F.data == "m:moderation")
-@_admin_only_callback
+@admin_only
 async def cb_moderation(callback: CallbackQuery):
     session = get_session()
     try:
@@ -1130,7 +1113,7 @@ async def cb_moderation(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:mod_group:"))
-@_admin_only_callback
+@admin_only
 async def cb_mod_group(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     rows = [
@@ -1148,7 +1131,7 @@ async def cb_mod_group(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:mod_action:"))
-@_admin_only_callback
+@admin_only
 async def cb_mod_action(callback: CallbackQuery):
     _, _, action, chat_id = callback.data.split(":")
     PENDING[callback.from_user.id] = {"action": "moderate", "mod_action": action, "chat_id": int(chat_id)}
@@ -1364,13 +1347,8 @@ async def handle_pending_text(message: Message):
     if action == "add_admin":
         target_id = None
         target_name = ""
-        if message.forward_from:
-            target_id = message.forward_from.id
-            target_name = message.forward_from.full_name
-        elif message.text and message.text.strip().isdigit():
-            target_id = int(message.text.strip())
-            target_name = ""
-        else:
+        target_id, target_name = user_from_input(message)
+        if not target_id:
             await message.answer("محتاج فوروارد لرسالة من الشخص أو آيدي رقمي.")
             return
 
@@ -1386,14 +1364,8 @@ async def handle_pending_text(message: Message):
         return
 
     if action == "moderate":
-        target_id = None
-        target_name = ""
-        if message.forward_from:
-            target_id = message.forward_from.id
-            target_name = message.forward_from.full_name
-        elif message.text and message.text.strip().isdigit():
-            target_id = int(message.text.strip())
-        else:
+        target_id, target_name = user_from_input(message)
+        if not target_id:
             await message.answer("محتاج فوروارد لرسالة من الشخص أو آيدي رقمي.")
             return
 

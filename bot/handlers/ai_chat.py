@@ -1,9 +1,9 @@
-import re
 from aiogram import Router
 from aiogram.types import Message
 from aiogram.exceptions import TelegramBadRequest
 from bot.ai_engine import get_ai_reply, BOT_PERSONA_NAME
 from bot.formatting import format_ai_reply, to_plain
+from bot.text_utils import contains_phrase
 
 router = Router()
 
@@ -17,7 +17,7 @@ GREETING_PATTERNS = [
 
 def _is_greeting(text: str) -> bool:
     low = text.strip().lower()
-    return any(low.startswith(g) or g in low for g in GREETING_PATTERNS)
+    return any(contains_phrase(low, g) for g in GREETING_PATTERNS)
 
 
 def _is_direct_question(text: str) -> bool:
@@ -39,7 +39,7 @@ async def is_ai_trigger(message: Message) -> bool:
     low = message.text.lower()
 
     # مناداة صريحة بالاسم
-    if any(trigger in low for trigger in TRIGGER_WORDS):
+    if any(contains_phrase(low, trigger) for trigger in TRIGGER_WORDS):
         return True
 
     # في الخاص: أي رسالة تتفاعل معاها طالما مش أمر تحكم
