@@ -68,7 +68,7 @@ class Batch2Test(unittest.TestCase):
     def setUp(self):
         self.ai_calls = []
 
-        async def fake_ai(chat_id, name, text):
+        async def fake_ai(chat_id, name, text, **context):
             self.ai_calls.append(text)
             return "رد الذكاء"
 

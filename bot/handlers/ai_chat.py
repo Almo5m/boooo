@@ -5,6 +5,7 @@ from bot.ai_engine import get_ai_reply, BOT_PERSONA_NAME
 from bot.formatting import format_ai_reply, to_plain
 from bot.text_utils import contains_phrase
 from bot import features
+from bot.bot import is_owner
 
 router = Router()
 
@@ -59,7 +60,12 @@ TELEGRAM_LIMIT = 4000  # الحد الفعلي 4096، وسايبين هامش أ
 @router.message(is_ai_trigger)
 async def ai_chat_reply(message: Message):
     await message.bot.send_chat_action(message.chat.id, "typing")
-    raw_reply = await get_ai_reply(message.chat.id, message.from_user.full_name, message.text)
+    replied = message.reply_to_message
+    raw_reply = await get_ai_reply(
+        message.chat.id, message.from_user.full_name, message.text,
+        quoted=(replied.text or replied.caption or "") if replied else "",
+        from_owner=is_owner(message.from_user.id),
+    )
     formatted = format_ai_reply(raw_reply)
 
     # رد طويل: بنبعته نص عادي مقسّم عشان وسوم HTML مايتقطعش نصها

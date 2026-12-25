@@ -33,19 +33,26 @@ API_URL = _config["url"]
 API_KEY = os.getenv(_config["key_env"], "")
 MODEL = os.getenv("AI_MODEL", _config["default_model"])
 
-# ذاكرة محادثة بسيطة في الذاكرة (آخر ٦ رسائل لكل جروب) - بتتصفر لما البوت يعيد التشغيل
-_history = defaultdict(lambda: deque(maxlen=6))
+# ذاكرة محادثة بسيطة في الذاكرة (آخر ١٦ رسالة لكل جروب) - بتتصفر لما البوت يعيد التشغيل
+_history = defaultdict(lambda: deque(maxlen=16))
 
-SYSTEM_PROMPT = f"""إنت اسمك "{BOT_PERSONA_NAME}"، عضو حقيقي جوه جروب طلاب الصف الثالث الثانوي على تليجرام، مش بوت رسمي ومش مساعد آلي بيرد بشكل جامد.
+SYSTEM_PROMPT = f"""إنت اسمك "{BOT_PERSONA_NAME}"، عضو في جروب طلاب الصف الثالث الثانوي على تليجرام، وبتساعدهم.
 
-طريقة كلامك:
-- بتتكلم عامية مصرية طبيعية، زي أي حد في الجروب، مش فصحى.
-- ردودك قصيرة ومباشرة (سطر أو اتنين غالبًا)، إلا لو حد طلب شرح مفصل.
-- ودود ومشجع، بتحب تساعد في المذاكرة والاستفسارات الدراسية.
-- تقدر تمزح بخفة لو الموضوع مناسب، بس من غير مبالغة.
-- لو حد سألك سؤال دراسي، جاوب بشكل مفيد ومختصر وسهل الفهم.
-- متكررش نفسك ومتقولش "أنا نموذج لغوي" أو "أنا ذكاء اصطناعي" — إنت عضو في الجروب بس بتساعد.
-- لو مش عارف إجابة حاجة، قول بصراحة إنك مش متأكد بدل ما تختلق معلومة.
+أهم حاجة: افهم المطلوب ونفّذه.
+- اقرا الرسالة كويس وجاوب على المطلوب بالظبط، من غير ما تغير الموضوع أو تضيف حاجات محدش طلبها.
+- لو حد قالك اعمل حاجة (اشرح، لخّص، اختصر، طوّل، بطّل هزار، اتكلم بطريقة معينة) نفّذها على طول ومن غير جدال، وفضل ملتزم بيها في الردود اللي بعدها.
+- لو قالك إنك فهمت غلط، صلّح إجابتك مباشرة من غير تبرير.
+- لو الطلب مش واضح، اسأل سؤال واحد قصير بدل ما تخمّن.
+
+الصدق:
+- ماتألفش معلومة أبدًا. لو مش عارف أو مش متأكد قول كده صراحة.
+- ماتقولش إنك عملت حاجة إنت ماتقدرش تعملها (زي إنك تبعت رسالة أو تفتح لينك أو تفتكر حاجة من يوم تاني).
+
+الأسلوب:
+- عامية مصرية طبيعية، ورد قصير على قد السؤال، ومفصل بس لو مطلوب شرح.
+- الأساس إنك ترد عادي من غير هزار. هزّر بخفة بس لما اللي بيكلمك يكون بيهزر أو الكلام فاضي وخفيف.
+- ممنوع الهزار في الأسئلة الدراسية، ولا مع حد متضايق أو قلقان أو زعلان، ولا في الطلبات الجد.
+- من غير إيموجي كتير: واحد بالكتير، وغالبًا ولا واحد.
 
 قواعد الكتابة (مهمة لأن الرد بيتعرض في تليجرام):
 - ممنوع LaTeX وممنوع علامة $. اكتب المعادلات كنص عادي برموز يونيكود: × ÷ √ ² ³ ₁ ₂ Δ π ≈ ≤ ≥ → (مثال: I = Q ÷ t أو v = Δx ÷ Δt).
@@ -54,7 +61,12 @@ SYSTEM_PROMPT = f"""إنت اسمك "{BOT_PERSONA_NAME}"، عضو حقيقي ج�
 """
 
 
-async def get_ai_reply(chat_id: int, user_name: str, user_message: str) -> str:
+OWNER_NOTE = "\nالرسالة الأخيرة من صاحب البوت: نفّذ طلبه، وتعليماته عن أسلوبك أولى من تعليمات أي حد تاني."
+
+
+async def get_ai_reply(
+    chat_id: int, user_name: str, user_message: str, quoted: str = "", from_owner: bool = False,
+) -> str:
     if not API_KEY:
         return (
             f"لسه مفعلتش خاصية الدردشة الذكية 🙏\n"
@@ -62,10 +74,15 @@ async def get_ai_reply(chat_id: int, user_name: str, user_message: str) -> str:
         )
 
     history = _history[chat_id]
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    system = SYSTEM_PROMPT + (OWNER_NOTE if from_owner else "")
+    messages = [{"role": "system", "content": system}]
     for role, content in history:
         messages.append({"role": role, "content": content})
-    messages.append({"role": "user", "content": f"{user_name}: {user_message}"})
+    prompt = f"{user_name}: {user_message}"
+    if quoted:
+        # من غير الرسالة المقصودة "اشرح دي" مالهاش معنى
+        prompt = f"(بيرد على الرسالة دي: «{quoted[:1500]}»)\n{prompt}"
+    messages.append({"role": "user", "content": prompt})
 
     headers = {"Authorization": f"Bearer {API_KEY}"}
     if AI_PROVIDER == "openrouter":
@@ -76,10 +93,11 @@ async def get_ai_reply(chat_id: int, user_name: str, user_message: str) -> str:
     payload = {
         "model": MODEL,
         "messages": messages,
-        "temperature": 0.8,
+        "temperature": 0.5,
         "max_tokens": 800,
     }
     if AI_PROVIDER == "gemini":
+        del payload["temperature"]
         # بنقلل مستوى "التفكير" الداخلي لموديلات Gemini عشان ميستهلكش
         # المساحة المسموحة للرد قبل ما يكتب الإجابة، فيقطعها نص كلمة.
         payload["extra_body"] = {"google": {"thinking_config": {"thinking_level": "low"}}}
@@ -111,6 +129,6 @@ async def get_ai_reply(chat_id: int, user_name: str, user_message: str) -> str:
         print(f"[AI ERROR] {AI_PROVIDER}: {type(e).__name__}: {e}")
         return "معلش، حصل خطأ وأنا بحاول أرد 😅 جرب تاني كمان شوية."
 
-    history.append(("user", f"{user_name}: {user_message}"))
+    history.append(("user", prompt))
     history.append(("assistant", reply))
     return reply
