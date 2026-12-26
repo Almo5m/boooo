@@ -37,7 +37,7 @@ def next_badge_info(points: int) -> tuple[int, str, str] | None:
     return None
 
 
-def award_points(chat_id: int, user_id: int, name: str, points: int) -> StudentPoints:
+def award_points(chat_id: int, user_id: int, name: str, points: int, correct: bool = True) -> StudentPoints:
     """بتضيف نقاط لطالب في جروب معين، وبتنشئ سجله لو أول مرة. بترجع السجل بعد التحديث."""
     session = get_session()
     try:
@@ -46,7 +46,7 @@ def award_points(chat_id: int, user_id: int, name: str, points: int) -> StudentP
             row = StudentPoints(chat_id=chat_id, user_id=user_id, name=name, points=0, correct_answers=0)
             session.add(row)
         row.points += points
-        row.correct_answers += 1
+        row.correct_answers += int(correct)
         row.name = name or row.name
         row.updated_at = datetime.datetime.utcnow()
         session.commit()

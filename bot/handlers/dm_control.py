@@ -1041,7 +1041,7 @@ ACTION_LABELS = {
     "filter_add": "🚫➕ إضافة كلمة ممنوعة", "filter_del": "🚫➖ حذف كلمة ممنوعة",
     "note_add": "🗒➕ إضافة ملاحظة", "note_del": "🗒➖ حذف ملاحظة", "broadcast": "📢 إرسال فوري",
     "restrict": "🚷 تقييد", "vip_add": "⭐➕ إضافة مميز", "vip_del": "⭐➖ حذف مميز",
-    "feature_on": "🧩 تفعيل ميزة", "feature_off": "🧩 تعطيل ميزة", "reply_add": "💬➕ إضافة رد", "reply_del": "💬➖ حذف رد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
+    "exam_date": "📅 ميعاد الامتحان", "feature_on": "🧩 تفعيل ميزة", "feature_off": "🧩 تعطيل ميزة", "reply_add": "💬➕ إضافة رد", "reply_del": "💬➖ حذف رد", "lift": "🧹 رفع القيود", "purge": "🗑 مسح رسائل",
 }
 
 

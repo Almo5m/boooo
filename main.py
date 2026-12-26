@@ -5,10 +5,11 @@ from database import init_db
 from bot.bot import bot, dp
 from bot.handlers import (
     general, welcome, dm_group_features, dm_control, arabic_commands, info, quiz, schedule_cmds,
-    filters, extras, auto_replies, ai_chat, guard,
+    filters, extras, study, auto_replies, ai_chat, guard,
 )
 from bot.middlewares import GroupRegistrationMiddleware, LockEnforcerMiddleware
 from bot.captcha import load_pending
+from bot.study import load_sessions
 from scheduler import scheduler, load_all_scheduled
 
 load_dotenv()
@@ -24,7 +25,7 @@ dp.message.outer_middleware(LockEnforcerMiddleware())
 # أوامر الخاص والجروب الأول، بعدها الردود التلقائية، وبعدها الذكاء الاصطناعي لأنه بيمسك أي سؤال أو سلام.
 for module in (
     general, welcome, dm_group_features, dm_control, arabic_commands, info, quiz,
-    schedule_cmds, filters, extras, auto_replies, ai_chat, guard,
+    schedule_cmds, filters, extras, study, auto_replies, ai_chat, guard,
 ):
     dp.include_router(module.router)
 
@@ -33,6 +34,7 @@ async def main():
     init_db()
     load_all_scheduled(bot)
     load_pending(bot)
+    load_sessions(bot)
     scheduler.start()
 
     await bot.delete_webhook(drop_pending_updates=True)

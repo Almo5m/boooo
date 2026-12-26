@@ -239,3 +239,41 @@ class PendingCaptcha(Base):
     user_id = Column(BigInteger, index=True)
     message_id = Column(BigInteger)
     expires_at = Column(DateTime)
+
+
+class StudySession(Base):
+    """جلسة مذاكرة شغالة في جروب (جلسة واحدة لكل جروب)."""
+    __tablename__ = "study_sessions"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, unique=True, index=True)
+    message_id = Column(BigInteger)
+    starter_id = Column(BigInteger)
+    phase = Column(String, default="study")  # study أو break
+    ends_at = Column(DateTime)
+
+
+class StudyMember(Base):
+    __tablename__ = "study_members"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    user_id = Column(BigInteger)
+    name = Column(String, default="")
+    joined_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class StudyLog(Base):
+    """دقايق كل عضو في كل جلسة خلصت."""
+    __tablename__ = "study_logs"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, index=True)
+    user_id = Column(BigInteger)
+    name = Column(String, default="")
+    minutes = Column(Integer)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ExamDate(Base):
+    __tablename__ = "exam_dates"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, unique=True, index=True)
+    day = Column(DateTime)

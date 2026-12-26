@@ -10,6 +10,7 @@ FEATURES: dict[str, tuple[str, bool]] = {
     "warnings": ("التحذير", True),
     "ai": ("الذكاء", True),
     "voice": ("الفويسات", True),
+    "study": ("الجلسات", True),
 }
 _NAME_TO_KEY = {normalize_arabic(name): key for key, (name, _) in FEATURES.items()}
 
