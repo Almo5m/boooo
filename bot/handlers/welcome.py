@@ -53,7 +53,9 @@ async def send_welcome(bot, chat_id: int, user: User):
         settings = get_or_create_settings(session, chat_id)
         if not settings.welcome_enabled:
             return
-        text = settings.welcome_text.replace("{name}", html.escape(user.full_name))
+        text = settings.welcome_text
+        for placeholder in ("{name}", "{الاسم}"):
+            text = text.replace(placeholder, html.escape(user.full_name))
     finally:
         session.close()
     await bot.send_message(chat_id, text)

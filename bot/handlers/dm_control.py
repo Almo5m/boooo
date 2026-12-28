@@ -104,6 +104,8 @@ async def cb_del_subject(callback: CallbackQuery):
     try:
         s = session.query(Subject).filter_by(id=subject_id).first()
         if s:
+            # الاختبارات بتفضل، بس من غير ربط بالمادة (Postgres بيرفض الحذف غير كده)
+            session.query(Exam).filter_by(subject_id=subject_id).update({"subject_id": None})
             session.delete(s)
             session.commit()
     finally:
@@ -430,7 +432,7 @@ async def cb_exam_edit(callback: CallbackQuery):
             "title": exam.title,
             "time": exam.time_per_question,
             "subject_id": exam.subject_id,
-            "selected": set(json.loads(exam.question_ids)),
+            "selected": json.loads(exam.question_ids),
         }
         await callback.message.edit_text(
             f"العنوان الحالي: {html.escape(exam.title)}\n\nاكتب عنوان جديد، أو ابعت - عشان تسيبه زي ما هو:",
@@ -449,12 +451,30 @@ async def cb_exam_del(callback: CallbackQuery):
     try:
         exam = session.query(Exam).filter_by(id=exam_id).first()
         if exam:
+            # سجل نتايج الطلاب بيفضل حتى لو الاختبار اتمسح
+            session.query(ExamResult).filter_by(exam_id=exam_id).update({"exam_id": None})
             session.delete(exam)
             session.commit()
     finally:
         session.close()
     await callback.answer("تم الحذف ✅")
     await cb_exams(callback)
+
+
+PICKER_PAGE = 20
+
+
+@router.callback_query(F.data.startswith("m:examq_page:"))
+@admin_only
+async def cb_examq_page(callback: CallbackQuery):
+    pending = PENDING.get(callback.from_user.id)
+    if not pending or pending.get("action") != "exam_picker":
+        await callback.answer("انتهت الجلسة، ابدأ تاني.", show_alert=True)
+        return
+    pending["page"] = int(callback.data.split(":")[2])
+    text, markup = render_exam_picker(callback.from_user.id)
+    await callback.message.edit_text(text, reply_markup=markup)
+    await callback.answer()
 
 
 def render_exam_picker(user_id: int):
@@ -466,11 +486,20 @@ def render_exam_picker(user_id: int):
         q_query = session.query(Question)
         if subject_id:
             q_query = q_query.filter_by(subject_id=subject_id)
-        questions = q_query.order_by(Question.id.desc()).limit(40).all()
+        total_pages = max(1, -(-q_query.count() // PICKER_PAGE))
+        page = min(pending.get("page", 0), total_pages - 1)
+        pending["page"] = page
+        questions = q_query.order_by(Question.id.desc()).offset(page * PICKER_PAGE).limit(PICKER_PAGE).all()
         rows = []
         for q in questions:
             checked = "✅" if q.id in pending["selected"] else "⬜"
             rows.append([(f"{checked} {q.text[:40]}", f"m:examq_toggle:{q.id}")])
+        if total_pages > 1:
+            rows.append([
+                ("◀️", f"m:examq_page:{(page - 1) % total_pages}"),
+                (f"{page + 1}/{total_pages}", "m:noop"),
+                ("▶️", f"m:examq_page:{(page + 1) % total_pages}"),
+            ])
         rows.append([(f"💾 حفظ ({len(pending['selected'])} سؤال)", "m:examq_save")])
         rows.append([("« إلغاء", "m:exams")])
         text = (
@@ -493,7 +522,7 @@ async def cb_examq_toggle(callback: CallbackQuery):
     if question_id in pending["selected"]:
         pending["selected"].remove(question_id)
     else:
-        pending["selected"].add(question_id)
+        pending["selected"].append(question_id)
     text, markup = render_exam_picker(callback.from_user.id)
     await callback.message.edit_text(text, reply_markup=markup)
     await callback.answer()
@@ -509,7 +538,7 @@ async def cb_examq_save(callback: CallbackQuery):
     if not pending["selected"]:
         await callback.answer("لازم تختار سؤال واحد على الأقل.", show_alert=True)
         return
-    q_ids = list(pending["selected"])
+    q_ids = pending["selected"]  # بترتيب الاختيار
     session = get_session()
     try:
         if pending["mode"] == "new":
@@ -1148,7 +1177,7 @@ async def handle_pending_text(message: Message):
             return
         PENDING[message.from_user.id] = {
             **pending, "action": "exam_picker", "mode": "new",
-            "time": int(message.text.strip()), "selected": set(),
+            "time": int(message.text.strip()), "selected": [],
         }
         text, markup = render_exam_picker(message.from_user.id)
         await message.answer(text, reply_markup=markup)

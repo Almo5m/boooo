@@ -1,9 +1,14 @@
 import json
 import html
 import asyncio
+import logging
+import random
+from types import SimpleNamespace
 from aiogram import Router, Bot
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
-from database import get_session, Exam, Question, ExamResult
+from database import get_session, Exam, Question, ExamResult, Subject
+from bot import exam_runs, question_bank
 from bot.handlers.arabic_commands import is_group_admin, match_command
 from bot.points import award_points, get_leaderboard, get_student_points, get_level, get_badge, next_badge_info, DIFFICULTY_POINTS
 
@@ -14,6 +19,7 @@ LIVE_SCORES = {}
 # اختبار شغال دلوقتي في كل جروب: chat_id -> {"cancel_event": asyncio.Event, "exam_title": str}
 ACTIVE_EXAMS = {}
 
+QUICK_EXAM_WORDS = {"اختبار سريع"}
 START_EXAM_WORDS = {"ابدأ اختبار", "ابدء اختبار", "شغل اختبار"}
 STOP_EXAM_WORDS = {"وقف الاختبار", "ايقاف الاختبار", "إيقاف الاختبار"}
 STATIC_QUESTIONS_WORDS = {"اسئلة للمراجعة", "أسئلة للمراجعة", "اسئلة اختبار", "أسئلة اختبار"}
@@ -22,7 +28,7 @@ MY_POINTS_WORDS = {"نقاطي", "مستواي"}
 LEADERBOARD_WORDS = {"الترتيب", "لوحة الصدارة"}
 
 QUIZ_COMMAND_WORDS = (
-    START_EXAM_WORDS | STOP_EXAM_WORDS | STATIC_QUESTIONS_WORDS
+    QUICK_EXAM_WORDS | START_EXAM_WORDS | STOP_EXAM_WORDS | STATIC_QUESTIONS_WORDS
     | MY_RESULTS_WORDS | MY_POINTS_WORDS | LEADERBOARD_WORDS
 )
 
@@ -40,7 +46,35 @@ def stop_exam(chat_id: int) -> bool:
     return True
 
 
-async def run_exam(bot: Bot, chat_id: int, exam_id: int) -> str:
+QUICK_EXAM_DEFAULT, QUICK_EXAM_MAX, QUICK_EXAM_SECONDS = 5, 20, 30
+
+
+def _load_exam(session, exam_id: int):
+    """(الاختبار، أسئلته بترتيب عشوائي، رسالة الخطأ)."""
+    exam = session.query(Exam).filter_by(id=exam_id).first()
+    if not exam:
+        return None, [], "❌ مفيش اختبار بالرقم ده."
+    q_ids = json.loads(exam.question_ids)
+    questions = session.query(Question).filter(Question.id.in_(q_ids)).all()
+    if not questions:
+        return None, [], "الاختبار ده فاضي من الأسئلة."
+    random.shuffle(questions)
+    return exam, questions, ""
+
+
+def _build_quick_exam(session, subject_name: str, count: int):
+    subject = question_bank.find_subject(session, subject_name)
+    if not subject:
+        names = "، ".join(s.name for s in session.query(Subject).all()) or "مفيش مواد لسه"
+        return None, [], f"❌ مفيش مادة بالاسم ده. المواد: {html.escape(names)}"
+    questions = question_bank.random_questions(session, subject.id, count)
+    if not questions:
+        return None, [], "❌ المادة دي مفيهاش أسئلة."
+    exam = SimpleNamespace(id=None, title=f"سريع: {subject.name}", time_per_question=QUICK_EXAM_SECONDS)
+    return exam, questions, ""
+
+
+async def run_exam(bot: Bot, chat_id: int, exam_id: int | None = None, quick: tuple[str, int] | None = None) -> str:
     """
     بتشغل الاختبار فعليًا في أي جروب - مستخدمة من الأمر العربي وكمان من لوحة تحكم الخاص.
     بترجع رسالة الحالة النهائية (نجاح أو سبب الفشل).
@@ -50,24 +84,17 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int) -> str:
 
     session = get_session()
     try:
-        exam = session.query(Exam).filter_by(id=exam_id).first()
-        if not exam:
-            return "❌ مفيش اختبار بالرقم ده."
-        q_ids = json.loads(exam.question_ids)
-        questions = session.query(Question).filter(Question.id.in_(q_ids)).all()
-        q_map = {q.id: q for q in questions}
-        ordered = [q_map[i] for i in q_ids if i in q_map]
-
-        if not ordered:
-            return "الاختبار ده فاضي من الأسئلة."
+        exam, ordered, error = _build_quick_exam(session, *quick) if quick else _load_exam(session, exam_id)
+        if error:
+            return error
 
         cancel_event = asyncio.Event()
         ACTIVE_EXAMS[chat_id] = {"cancel_event": cancel_event, "exam_title": exam.title}
+        exam_runs.start_run(chat_id, exam.id, exam.title)
 
-        await bot.send_message(chat_id, f"📝 <b>بدء اختبار: {exam.title}</b>\nعدد الأسئلة: {len(ordered)}\nحظ سعيد للجميع! 🍀")
+        await bot.send_message(chat_id, f"📝 <b>بدء اختبار: {html.escape(exam.title)}</b>\nعدد الأسئلة: {len(ordered)}\nحظ سعيد للجميع! 🍀")
 
-        key = (chat_id, exam.id)
-        LIVE_SCORES[key] = {}
+        LIVE_SCORES[chat_id] = {}
 
         was_cancelled = False
         current_poll_id = None
@@ -78,23 +105,32 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int) -> str:
                 was_cancelled = True
                 break
 
-            options = json.loads(q.options)
-            poll = await bot.send_poll(
-                chat_id=chat_id,
-                question=q.text[:290],
-                options=[o[:100] for o in options],
-                type="quiz",
-                correct_option_id=q.correct_index,
-                is_anonymous=False,
-                open_period=exam.time_per_question,
-                explanation=(q.explanation or "")[:190],
-            )
+            options, correct_index = question_bank.shuffled_options(q)
+            try:
+                poll = await bot.send_poll(
+                    chat_id=chat_id,
+                    question=q.text[:290],
+                    options=[o[:100] for o in options],
+                    type="quiz",
+                    correct_option_id=correct_index,
+                    is_anonymous=False,
+                    open_period=exam.time_per_question,
+                    explanation=(q.explanation or "")[:190],
+                )
+            except TelegramAPIError as error:
+                # سؤال تليجرام رفضه: نقف وننشر نتيجة اللي اتسأل بدل ما تضيع
+                logging.warning("send_poll failed for question %s: %s", q.id, error)
+                was_cancelled = True
+                break
+
             questions_sent += 1
+            exam_runs.update_run(chat_id, sent=questions_sent)
             current_poll_id = poll.message_id
             ACTIVE_POLLS[poll.poll.id] = {
                 "chat_id": chat_id,
                 "exam_id": exam.id,
-                "correct_index": q.correct_index,
+                "correct_index": correct_index,
+                "question_id": q.id,
                 "difficulty": q.difficulty,
             }
 
@@ -119,21 +155,9 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int) -> str:
         else:
             await bot.send_message(chat_id, "✅ خلص الاختبار! هعرض النتائج دلوقتي 👇")
 
-        scores = LIVE_SCORES.pop(key, {})
-        if not scores:
-            await bot.send_message(chat_id, "محدش جاوب على أي سؤال 😅")
+        LIVE_SCORES.pop(chat_id, None)
+        if not await exam_runs.publish_results(bot, chat_id):
             return "تم إنهاء الاختبار (محدش جاوب)."
-
-        ranked = sorted(scores.values(), key=lambda x: x["score"], reverse=True)
-        result_text = f"🏆 <b>نتائج اختبار: {exam.title}</b>\n\n"
-        for i, r in enumerate(ranked, 1):
-            result_text += f"{i}. {r['name']}: {r['score']}/{questions_sent}\n"
-            session.add(ExamResult(
-                exam_id=exam.id, chat_id=chat_id, user_id=r["user_id"],
-                user_name=r["name"], score=r["score"], total=questions_sent,
-            ))
-        session.commit()
-        await bot.send_message(chat_id, result_text)
         return "✅ تم إيقاف الاختبار وعرض النتائج الجزئية." if was_cancelled else "✅ خلص الاختبار وتم عرض النتائج."
     finally:
         ACTIVE_EXAMS.pop(chat_id, None)
@@ -197,6 +221,19 @@ async def quiz_router(message: Message):
     text = message.text.strip()
     cmd, rest = match_command(text, QUIZ_COMMAND_WORDS)
 
+    if cmd in QUICK_EXAM_WORDS:
+        if not await is_group_admin(message):
+            return
+        words = rest.split()
+        count = int(words.pop()) if words and words[-1].isdecimal() else QUICK_EXAM_DEFAULT
+        if not words or not 1 <= count <= QUICK_EXAM_MAX:
+            await message.reply(f"استخدم: اختبار سريع [المادة] [من ١ لـ {QUICK_EXAM_MAX}]")
+            return
+        result = await run_exam(message.bot, message.chat.id, quick=(" ".join(words), count))
+        if result.startswith(("❌", "⚠️")):
+            await message.reply(result)
+        return
+
     if cmd in START_EXAM_WORDS:
         if not await is_group_admin(message):
             return
@@ -245,7 +282,7 @@ async def quiz_router(message: Message):
                 return
             result_text = "📊 <b>آخر نتائجك:</b>\n"
             for r in results:
-                result_text += f"• اختبار #{r.exam_id}: {r.score}/{r.total}\n"
+                result_text += f"• {f'اختبار #{r.exam_id}' if r.exam_id else 'اختبار سريع أو محذوف'}: {r.score}/{r.total}\n"
             await message.reply(result_text)
         finally:
             session.close()
@@ -259,7 +296,7 @@ async def quiz_router(message: Message):
         emoji, name_ar = get_badge(row.points)
         level = get_level(row.points)
         text = (
-            f"{emoji} <b>{message.from_user.full_name}</b>\n"
+            f"{emoji} <b>{html.escape(message.from_user.full_name)}</b>\n"
             f"النقاط: {row.points}\n"
             f"المستوى: {level}\n"
             f"الشارة: {name_ar}\n"
@@ -282,7 +319,7 @@ async def quiz_router(message: Message):
         for i, row in enumerate(board):
             medal = medals[i] if i < 3 else f"{i + 1}."
             emoji, _ = get_badge(row.points)
-            lines.append(f"{medal} {row.name} {emoji} — {row.points} نقطة")
+            lines.append(f"{medal} {html.escape(row.name or '')} {emoji} — {row.points} نقطة")
         await message.reply("\n".join(lines))
         return
 
@@ -292,12 +329,16 @@ async def on_poll_answer(poll_answer):
     info = ACTIVE_POLLS.get(poll_answer.poll_id)
     if not info:
         return
-    key = (info["chat_id"], info["exam_id"])
-    scores = LIVE_SCORES.setdefault(key, {})
+    scores = LIVE_SCORES.get(info["chat_id"])
+    if scores is None:
+        return
     user = poll_answer.user
-    entry = scores.setdefault(user.id, {"name": user.full_name, "score": 0, "total": 0, "user_id": user.id})
-    entry["total"] += 1
-    if poll_answer.option_ids and poll_answer.option_ids[0] == info["correct_index"]:
+    entry = scores.setdefault(str(user.id), {"name": user.full_name, "score": 0})
+    correct = bool(poll_answer.option_ids) and poll_answer.option_ids[0] == info["correct_index"]
+    if info.get("question_id"):
+        question_bank.record_answer(user.id, info["question_id"], correct)
+    if correct:
         entry["score"] += 1
         points = DIFFICULTY_POINTS.get(info.get("difficulty"), 10)
         award_points(info["chat_id"], user.id, user.full_name, points)
+    exam_runs.save_scores(info["chat_id"], scores)

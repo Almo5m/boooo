@@ -277,3 +277,22 @@ class ExamDate(Base):
     id = Column(Integer, primary_key=True)
     chat_id = Column(BigInteger, unique=True, index=True)
     day = Column(DateTime)
+
+
+class ExamRun(Base):
+    """اختبار شغال دلوقتي، متخزن عشان نتيجته ماتضيعش لو البوت أعاد التشغيل."""
+    __tablename__ = "exam_runs"
+    id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, unique=True, index=True)
+    exam_id = Column(Integer)
+    title = Column(String)
+    sent = Column(Integer, default=0)
+    scores = Column(Text, default="{}")  # JSON: user_id -> {name, score}
+
+
+class Mistake(Base):
+    """سؤال طالب غلط فيه ولسه ماحلهوش صح. من غير مفاتيح أجنبية عشان حذف الأسئلة مايتعطلش."""
+    __tablename__ = "mistakes"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(BigInteger, index=True)
+    question_id = Column(Integer)

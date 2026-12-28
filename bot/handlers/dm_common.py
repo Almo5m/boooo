@@ -9,7 +9,7 @@ from bot.permissions import is_bot_admin_id
 PENDING: dict[int, dict] = {}
 
 # أزرار بتكمّل عملية شغالة، فماينفعش تمسح حالتها
-_KEEPS_PENDING = ("m:examq_toggle:", "m:examq_save", "m:sched_when:")
+_KEEPS_PENDING = ("m:examq_toggle:", "m:examq_save", "m:examq_page:", "m:noop", "m:sched_when:")
 
 
 def kb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:

@@ -66,6 +66,7 @@ OWNER_NOTE = "\nالرسالة الأخيرة من صاحب البوت: نفّذ
 
 async def get_ai_reply(
     chat_id: int, user_name: str, user_message: str, quoted: str = "", from_owner: bool = False,
+    extra_instructions: str = "",
 ) -> str:
     if not API_KEY:
         return (
@@ -74,7 +75,7 @@ async def get_ai_reply(
         )
 
     history = _history[chat_id]
-    system = SYSTEM_PROMPT + (OWNER_NOTE if from_owner else "")
+    system = SYSTEM_PROMPT + extra_instructions + (OWNER_NOTE if from_owner else "")
     messages = [{"role": "system", "content": system}]
     for role, content in history:
         messages.append({"role": role, "content": content})
@@ -124,10 +125,20 @@ async def get_ai_reply(
     except httpx.HTTPStatusError as e:
         # بنطبع تفاصيل الخطأ في الـ logs عشان تقدر تشخصه من Railway
         print(f"[AI ERROR] {AI_PROVIDER} رجع status {e.response.status_code}: {e.response.text[:500]}")
+        if e.response.status_code == 429:
+            return "الحصة المجانية للذكاء خلصت دلوقتي، جرب تاني بعدين."
+        if e.response.status_code >= 500:
+            return "خدمة الذكاء واقعة دلوقتي، جرب كمان شوية."
         return "معلش، حصل خطأ وأنا بحاول أرد 😅 جرب تاني كمان شوية."
+    except httpx.TimeoutException:
+        return "الرد اتأخر أوي، ابعت تاني."
     except Exception as e:
         print(f"[AI ERROR] {AI_PROVIDER}: {type(e).__name__}: {e}")
         return "معلش، حصل خطأ وأنا بحاول أرد 😅 جرب تاني كمان شوية."
+
+    # رد الأمر مش كلام، فمابنحفظوش عشان الذكاء مايقلدوش بعدين
+    if reply.strip().strip("`").startswith("CMD:"):
+        return reply
 
     history.append(("user", prompt))
     history.append(("assistant", reply))

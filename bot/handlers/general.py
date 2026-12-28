@@ -1,73 +1,22 @@
 from aiogram import Router, F
-from aiogram.types import Message
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, Message
 from aiogram.filters import Command
+
 from bot.ai_engine import BOT_PERSONA_NAME
+from bot.help_texts import SECTIONS
+from bot.permissions import is_bot_admin_id
 
 router = Router()
 
-HELP_TEXT = f"""
-🤖 <b>أوامر البوت</b> (اكتبها عادي في الشات، من غير علامة /)
 
-<b>للجميع:</b>
-القوانين — عرض قوانين الجروب
-الملاحظات — عرض الملاحظات المحفوظة
-تحذيراتي — عدد تحذيراتك
-نتايجي — نتايجك في آخر الاختبارات
-#كلمة_مفتاحية — لاستدعاء ملاحظة محفوظة
-الردود — الكلمات اللي ليها رد تلقائي
-ايدي / معلوماتي — آيديك ورتبتك ونقاطك
-المجموعه / المشرفين / الاقفال
-الساعه / التاريخ
-وش يقول (بالرد على فويس)
-جلسة [دقايق] / كام باقي / إنهاء الجلسة / ترتيب المذاكرة
-فاضل كام (على الامتحان)
-نكتة / فزورة / حمسني
-
-<b>للمشرفين (بالرد على رسالة العضو، أو بـ @اليوزر أو الآيدي):</b>
-احظر / فك الحظر
-اكتم [دقايق] / فك الكتم
-اطرد
-تقيد (نص بس من غير ميديا) / الغاء التقييد
-رفع القيود (يشيل الحظر والكتم والتقييد)
-حذر [سبب] / امسح تحذيراته
-ثبت (بالرد) / الغاء التثبيت
-مسح 10 (يمسح آخر ١٠ رسايل) / مسح بالرد
-المحظورين / المكتومين / المقيدين
-مسح المحظورين / مسح المكتومين
-رفع مميز / تنزيل مميز / المميزين (المميز مستثنى من الأقفال والفلاتر)
-
-<b>إعدادات الجروب:</b>
-عدل القوانين [النص]
-عدل الترحيب [النص] (استخدم {{الاسم}})
-اقفل [الروابط | اليوزرات | الهشتاق | التوجيه | الصور | الفيديو | الفويسات | الصوت | الملفات | المتحركات | الملصقات | الجهات | الانلاين | القنوات | الفارسية | الكلام الكثير | التكرار | التعديل | البوتات | الدردشه | الكل]
-افتح [نفس الأسماء]
-اضف كلمة ممنوعة [الكلمة] [الرد]
-احذف كلمة ممنوعة [الكلمة]
-احفظ [الكلمة_المفتاحية] [المحتوى]
-الرابط (رابط دعوة للجروب)
-اضف رد [الكلمة] | [الرد]
-مسح رد [الكلمة] / مسح الردود
-تفعيل / تعطيل [الترحيب | التحقق | الردود | التحذير | الذكاء | الفويسات | الجلسات]
-ميعاد الامتحان 12/6/2027
-نسخة احتياطية (للمالك في الخاص)
-
-<b>الاختبارات والنقاط:</b>
-ابدأ اختبار [رقم_الاختبار] (اختبار مؤقت بنقط ومنافسة)
-وقف الاختبار (لإيقاف اختبار شغال حاليًا في الجروب)
-اسئلة للمراجعة [رقم_الاختبار] (تنشر الأسئلة كمراجعة دايمة، والإجابة مخفية جوه Spoiler لحد ما حد يدوس عليها)
-نقاطي (نقاطك ومستواك وشارتك الحالية)
-الترتيب (لوحة صدارة أفضل ١٠ طلاب في الجروب)
-
-<b>الجدولة:</b>
-الرسايل المجدولة
-الغاء الجدولة [رقم]
-
-<b>🎛 لوحة التحكم (من الخاص بس):</b>
-التحكم الكامل في البوت مركزي من الخاص عندك — ابعت /start أو "لوحة" للبوت في الخاص (لو انت المالك أو مشرف مضاف) وهتلاقي قائمة أزرار كاملة: مواد، أسئلة (إضافة يدوي أو رفع إكسيل، تعديل، حذف)، اختبارات (إنشاء، تعديل، تشغيل، إيقاف، مراجعة)، جدولة، إرسال فوري، مشرفين، إعدادات كل جروب (قوانين، ترحيب، قفل، كلمات ممنوعة، ملاحظات، تحذيرات)، مستخدمين، سجل نشاط، ونقاط الطلاب.
-
-<b>الدردشة:</b>
-كلم البوت عادي أو رد على رسالته أو نادي عليه بـ "{BOT_PERSONA_NAME}" وهيرد عليك كإنه واحد من الجروب. وبيفهم كمان السلام والأسئلة المباشرة من غير ما تنادي عليه.
-"""
+def help_keyboard(user_id: int) -> InlineKeyboardMarkup:
+    buttons = [
+        InlineKeyboardButton(text=title, callback_data=f"help:{key}")
+        for key, (title, _) in SECTIONS.items()
+        if key != "admin" or is_bot_admin_id(user_id)
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
 @router.message(Command("start"), F.chat.type != "private")
@@ -79,4 +28,19 @@ async def start_cmd(message: Message):
 
 @router.message(Command("help"))
 async def help_cmd(message: Message):
-    await message.reply(HELP_TEXT)
+    await message.reply(SECTIONS["general"][1], reply_markup=help_keyboard(message.from_user.id))
+
+
+@router.callback_query(F.data.startswith("help:"))
+async def help_section(callback: CallbackQuery):
+    key = callback.data.split(":", 1)[1]
+    user_id = callback.from_user.id
+    if key not in SECTIONS or (key == "admin" and not is_bot_admin_id(user_id)):
+        await callback.answer("القسم ده للمشرفين بس.", show_alert=True)
+        return
+    try:
+        await callback.message.edit_text(SECTIONS[key][1], reply_markup=help_keyboard(user_id))
+    except TelegramBadRequest as error:
+        if "message is not modified" not in str(error):
+            raise
+    await callback.answer()

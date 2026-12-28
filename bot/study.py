@@ -83,7 +83,11 @@ async def start(bot, chat_id: int, user: User, minutes: int) -> bool:
     finally:
         session.close()
 
-    sent = await bot.send_message(chat_id, _status_text(chat_id, minutes), reply_markup=_JOIN_KEYBOARD)
+    try:
+        sent = await bot.send_message(chat_id, _status_text(chat_id, minutes), reply_markup=_JOIN_KEYBOARD)
+    except TelegramAPIError:
+        _clear(chat_id)  # من غير كده الجلسة بتفضل معلقة
+        raise
     session = get_session()
     try:
         session.query(StudySession).filter_by(chat_id=chat_id).update({"message_id": sent.message_id})

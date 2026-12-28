@@ -5,7 +5,8 @@ from aiogram import Router, F
 from aiogram.types import CallbackQuery, Message
 
 from database import log_action
-from bot import countdown, features, study
+from bot import countdown, features, rate_limit, study
+from bot.permissions import is_bot_admin_id
 from bot.ai_engine import get_ai_reply
 from bot.formatting import format_ai_reply
 from bot.handlers.arabic_commands import is_group_admin, match_command
@@ -70,6 +71,9 @@ async def handle(message: Message, parsed: tuple[str, str]):
     elif command == "fun":
         if not features.is_enabled(chat_id, "ai"):
             await message.reply("الذكاء متعطل في الجروب ده.")
+            return
+        if not is_bot_admin_id(user.id) and rate_limit.check(user.id) != "ok":
+            await message.reply(rate_limit.LIMIT_MESSAGE)
             return
         await message.bot.send_chat_action(chat_id, "typing")
         reply = await get_ai_reply(chat_id, user.full_name, FUN_REQUESTS[argument])

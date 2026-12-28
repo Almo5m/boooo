@@ -6,6 +6,9 @@ from bot.formatting import format_ai_reply, to_plain
 from bot.text_utils import contains_phrase
 from bot import features
 from bot.bot import is_owner
+from bot import nl_commands, poll_context, rate_limit
+from bot.handlers.quiz import ACTIVE_EXAMS
+from bot.permissions import is_bot_admin_id
 
 router = Router()
 
@@ -60,12 +63,38 @@ TELEGRAM_LIMIT = 4000  # الحد الفعلي 4096، وسايبين هامش أ
 @router.message(is_ai_trigger)
 async def ai_chat_reply(message: Message):
     await message.bot.send_chat_action(message.chat.id, "typing")
+    user_id = message.from_user.id
+    if not is_bot_admin_id(user_id):
+        verdict = rate_limit.check(user_id)
+        if verdict != "ok":
+            if verdict == "warn":
+                await message.reply(rate_limit.LIMIT_MESSAGE)
+            return
+
     replied = message.reply_to_message
+    # الأوامر بالكلام العادي بس لما حد ينادي البوت أو يرد عليه في الجروب
+    addressed = message.chat.type != "private" and (
+        any(contains_phrase(message.text, trigger) for trigger in TRIGGER_WORDS)
+        or bool(replied and replied.from_user and replied.from_user.id == message.bot.id)
+    )
+    quoted = (replied.text or replied.caption or "") if replied else ""
+    if replied and replied.poll:
+        # من غير الشرط ده العضو يقدر يسأل عن الإجابة والاختبار لسه شغال
+        if not replied.poll.is_closed and ACTIVE_EXAMS:
+            await message.reply("مش هينفع أقول حاجة عن السؤال والاختبار شغال 😄 اسألني أول ما يخلص.")
+            return
+        quoted = poll_context.describe(replied.poll)
     raw_reply = await get_ai_reply(
         message.chat.id, message.from_user.full_name, message.text,
-        quoted=(replied.text or replied.caption or "") if replied else "",
+        quoted=quoted,
         from_owner=is_owner(message.from_user.id),
+        extra_instructions=nl_commands.instructions(user_id) if addressed else "",
     )
+    command = nl_commands.parse(raw_reply)
+    if command:
+        if addressed:
+            await nl_commands.execute(message, command)
+        return
     formatted = format_ai_reply(raw_reply)
 
     # رد طويل: بنبعته نص عادي مقسّم عشان وسوم HTML مايتقطعش نصها
