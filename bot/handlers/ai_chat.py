@@ -6,7 +6,7 @@ from bot.formatting import format_ai_reply, to_plain
 from bot.text_utils import contains_phrase
 from bot import features
 from bot.bot import is_owner
-from bot import nl_commands, poll_context, rate_limit
+from bot import app_knowledge, nl_commands, poll_context, rate_limit
 from bot.handlers.quiz import ACTIVE_EXAMS
 from bot.permissions import is_bot_admin_id
 
@@ -70,6 +70,9 @@ async def ai_chat_reply(message: Message):
     replied = message.reply_to_message
     # الأوامر بالكلام العادي بس لما حد ينادي البوت أو يرد عليه في الجروب
     addressed = message.chat.type != "private" and _addressed(message)
+    # Do not interpret questions explicitly about the Android app as commands for Telegram.
+    app_question = app_knowledge.app_support_scope(message.text)
+    allow_commands = addressed and not app_question
     quoted = (replied.text or replied.caption or "") if replied else ""
     if replied and replied.poll:
         # من غير الشرط ده العضو يقدر يسأل عن الإجابة والاختبار لسه شغال
@@ -88,12 +91,14 @@ async def ai_chat_reply(message: Message):
         user_id=user_id,
         thread_id=message.message_thread_id,
         from_owner=is_owner(message.from_user.id),
-        extra_instructions=nl_commands.instructions(user_id) if addressed else "",
+        extra_instructions=nl_commands.instructions(user_id) if allow_commands else "",
     )
     command = nl_commands.parse(raw_reply)
     if command:
-        if addressed:
+        if allow_commands:
             await nl_commands.execute(message, command)
+        elif app_question:
+            await message.reply("ماقدرش أنفّذ تغيير داخل تطبيق طالب علم من تليجرام. ممكن أشرح لك الخطوات لو تحدد اللي عايز تعمله.")
         return
     formatted = format_ai_reply(raw_reply)
 
