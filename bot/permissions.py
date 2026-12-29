@@ -76,7 +76,7 @@ def rank_of(chat_id: int, user_id: int) -> str:
     return "عضو"
 
 
-async def _telegram_admin_ids(bot, chat_id: int) -> set[int]:
+async def _telegram_admin_ids(bot, chat_id: int) -> set[int] | None:
     cached = _tg_admins_cache.get(chat_id)
     if cached and cached[0] > time.monotonic():
         return cached[1]
@@ -84,7 +84,9 @@ async def _telegram_admin_ids(bot, chat_id: int) -> set[int]:
         admins = await bot.get_chat_administrators(chat_id)
         ids = {a.user.id for a in admins}
     except Exception:
-        ids = cached[1] if cached else set()
+        # لو الصلاحيات غير معروفة، لا نفترض إن صاحب الرسالة عضو عادي.
+        # لا نُخزن فشل الشبكة كقائمة مشرفين فاضية.
+        return None
     _tg_admins_cache[chat_id] = (time.monotonic() + _TG_ADMINS_TTL, ids)
     return ids
 
@@ -93,4 +95,5 @@ async def is_exempt(bot, chat_id: int, user_id: int) -> bool:
     """هل العضو مستثنى من الأقفال والفلاتر؟ (مشرف بوت، مميز، أو أدمن تليجرام)"""
     if is_bot_admin_id(user_id) or is_vip(chat_id, user_id):
         return True
-    return user_id in await _telegram_admin_ids(bot, chat_id)
+    admins = await _telegram_admin_ids(bot, chat_id)
+    return admins is None or user_id in admins

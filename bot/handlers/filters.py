@@ -1,8 +1,9 @@
 from aiogram import Router, F
 from aiogram.types import Message
-from database import get_session, FilterWord, Note, log_action
+import html
+from database import get_session, Note, log_action
 from bot.handlers.arabic_commands import is_group_admin, match_command
-from bot import locks
+from bot import locks, word_filter
 
 router = Router()
 
@@ -23,8 +24,18 @@ def is_filter_command(message: Message) -> bool:
     if cmd is None:
         return False
     if cmd in LOCK_WORDS | UNLOCK_WORDS:
-        return locks.find_lock_key(rest) is not None
+        key, confirmed = _parse_lock(rest)
+        return key is not None and (not confirmed or (cmd in LOCK_WORDS and key in locks.BROAD_LOCKS))
     return True
+
+
+def _parse_lock(rest: str) -> tuple[str | None, bool]:
+    key = locks.find_lock_key(rest)
+    if key:
+        return key, False
+    if rest.endswith(" تأكيد"):
+        return locks.find_lock_key(rest.rsplit(" ", 1)[0]), True
+    return None, False
 
 
 @router.message(is_filter_command)
@@ -37,18 +48,16 @@ async def filter_control_router(message: Message):
         if not await is_group_admin(message):
             return
         parts = rest.split(maxsplit=1)
-        if len(parts) < 2:
-            await message.reply("استخدم: اضف كلمة ممنوعة [الكلمة] [الرد]")
+        if not parts:
+            await message.reply("استخدم: اضف كلمة ممنوعة [الكلمة] [الرد اختياري]")
             return
-        trigger, reply = parts
-        session = get_session()
-        try:
-            session.add(FilterWord(chat_id=message.chat.id, trigger=trigger.lower(), reply=reply))
-            session.commit()
-            log_action(message.chat.id, message.from_user.id, message.from_user.full_name, "filter_add", details=trigger)
-            await message.reply(f"✅ تمت إضافة الفلتر على كلمة: {trigger}")
-        finally:
-            session.close()
+        trigger, reply = parts[0], parts[1] if len(parts) > 1 else ""
+        error = word_filter.add_word(message.chat.id, trigger, reply)
+        if error:
+            await message.reply(error)
+            return
+        log_action(message.chat.id, message.from_user.id, message.from_user.full_name, "filter_add", details=trigger)
+        await message.reply(f"✅ تمت إضافة الفلتر على كلمة: {html.escape(trigger)}")
         return
 
     if cmd in DELFILTER_WORDS:
@@ -57,14 +66,10 @@ async def filter_control_router(message: Message):
         if not rest:
             await message.reply("استخدم: احذف كلمة ممنوعة [الكلمة]")
             return
-        session = get_session()
-        try:
-            session.query(FilterWord).filter_by(chat_id=message.chat.id, trigger=rest.lower()).delete()
-            session.commit()
+        removed = word_filter.remove_word(message.chat.id, rest)
+        if removed:
             log_action(message.chat.id, message.from_user.id, message.from_user.full_name, "filter_del", details=rest)
-            await message.reply("✅ تم حذف الفلتر.")
-        finally:
-            session.close()
+        await message.reply("✅ تم حذف الفلتر." if removed else "مفيش كلمة ممنوعة بالاسم ده.")
         return
 
     if cmd in SAVE_WORDS:
@@ -102,10 +107,16 @@ async def filter_control_router(message: Message):
     if cmd in LOCK_WORDS or cmd in UNLOCK_WORDS:
         if not await is_group_admin(message):
             return
-        key = locks.find_lock_key(rest)
+        key, confirmed = _parse_lock(rest)
         locking = cmd in LOCK_WORDS
-        locks.set_lock(message.chat.id, key, locking)
         label = locks.LOCKS[key]
+        if locking and key in locks.BROAD_LOCKS and not confirmed:
+            await message.reply(
+                f"⚠️ قفل {label} ممكن يحذف كل رسائل الطلاب{' النصية' if key == 'chat' else ''}. "
+                f"لو متأكد اكتب: اقفل {label} تأكيد"
+            )
+            return
+        locks.set_lock(message.chat.id, key, locking, confirmed=confirmed)
         log_action(message.chat.id, message.from_user.id, message.from_user.full_name,
                    "lock" if locking else "unlock", details=label)
         await message.reply(f"{'🔒' if locking else '🔓'} تم {'قفل' if locking else 'فتح'}: {label}")

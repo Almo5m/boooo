@@ -1,11 +1,13 @@
 """شاشات لوحة الخاص الخاصة بكل جروب: الأقفال، المميزين، الردود التلقائية."""
 import html
+import secrets
+import time
 
 from aiogram import Router, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import CallbackQuery, Message
 
-from database import log_action
+from database import log_action, get_session, ActivityLog
 from bot import auto_replies, features, locks
 from bot.handlers.dm_common import PENDING, kb, admin_only, user_from_input
 from bot.permissions import is_bot_admin_id, add_vip, remove_vip, list_vips
@@ -13,6 +15,7 @@ from bot.permissions import is_bot_admin_id, add_vip, remove_vip, list_vips
 router = Router()
 
 _ACTIONS = {"add_vip", "add_auto_reply"}
+_lock_confirmations: dict[int, tuple[int, str, str, float]] = {}
 
 
 async def _edit(callback: CallbackQuery, text: str, rows: list):
@@ -31,14 +34,23 @@ def _back(chat_id: int) -> list:
 # ---------------- الأقفال ----------------
 
 async def render_locks(callback: CallbackQuery, chat_id: int):
+    _lock_confirmations.pop(callback.from_user.id, None)
     active = locks.get_chat_locks(chat_id)
+    suspended = locks.suspended_broad_locks(chat_id)
+    protection = features.is_enabled(chat_id, "message_guard")
     buttons = [
         (f"{'🔒' if key in active else '🔓'} {name}", f"m:lock_t:{key}:{chat_id}")
         for key, name in locks.LOCKS.items()
     ]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.insert(0, [("⏸ إيقاف الحماية التلقائية" if protection else "▶️ استئناف الحماية التلقائية",
+                     f"m:guard_set:{0 if protection else 1}:{chat_id}")])
+    rows.append([("📋 سجل الحذف التلقائي", f"m:guard_log:{chat_id}")])
     rows.append(_back(chat_id))
-    await _edit(callback, "🔒 <b>الأقفال</b>\nدوس على القفل تقفله أو تفتحه:", rows)
+    text = "🔒 <b>الأقفال</b>\n" + ("الحماية التلقائية شغالة." if protection else "⚠️ الحماية التلقائية متوقفة، الأقفال محفوظة.")
+    if suspended:
+        text += "\n⚠️ أقفال قديمة متوقفة لحين تأكيدها: " + "، ".join(locks.LOCKS[k] for k in sorted(suspended))
+    await _edit(callback, text, rows)
 
 
 @router.callback_query(F.data.startswith("m:locks:"))
@@ -57,10 +69,70 @@ async def cb_lock_toggle(callback: CallbackQuery):
         await callback.answer("قفل غير معروف.", show_alert=True)
         return
     locking = not locks.is_locked(chat_id, key)
+    if locking and key in locks.BROAD_LOCKS:
+        nonce = secrets.token_hex(4)
+        _lock_confirmations[callback.from_user.id] = (chat_id, key, nonce, time.monotonic() + 120)
+        await _edit(callback,
+                    f"⚠️ <b>تأكيد قفل {locks.LOCKS[key]}</b>\nده ممكن يمسح كل رسائل الطلاب{' النصية' if key == 'chat' else ''}.",
+                    [[("تأكيد القفل", f"m:lock_confirm:{key}:{chat_id}:{nonce}")],
+                     [("إلغاء", f"m:locks:{chat_id}")]])
+        await callback.answer()
+        return
     locks.set_lock(chat_id, key, locking)
     log_action(chat_id, callback.from_user.id, callback.from_user.full_name,
                "lock" if locking else "unlock", details=locks.LOCKS[key])
     await render_locks(callback, chat_id)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("m:lock_confirm:"))
+@admin_only
+async def cb_lock_confirmation(callback: CallbackQuery):
+    _, _, key, raw_chat_id, nonce = callback.data.split(":")
+    chat_id = int(raw_chat_id)
+    pending = _lock_confirmations.get(callback.from_user.id)
+    if not pending or pending[:3] != (chat_id, key, nonce) or pending[3] < time.monotonic() or key not in locks.BROAD_LOCKS:
+        await callback.answer("التأكيد انتهى. افتح شاشة الأقفال من جديد.", show_alert=True)
+        return
+    _lock_confirmations.pop(callback.from_user.id, None)
+    locks.set_lock(chat_id, key, True, confirmed=True)
+    log_action(chat_id, callback.from_user.id, callback.from_user.full_name, "lock", details=locks.LOCKS[key])
+    await render_locks(callback, chat_id)
+    await callback.answer("تم تفعيل القفل")
+
+
+@router.callback_query(F.data.startswith("m:guard_set:"))
+@admin_only
+async def cb_guard_set(callback: CallbackQuery):
+    _, _, value, raw_chat_id = callback.data.split(":")
+    if value not in {"0", "1"}:
+        await callback.answer("إعداد غير معروف.", show_alert=True)
+        return
+    chat_id, enabled = int(raw_chat_id), value == "1"
+    features.set_enabled(chat_id, "message_guard", enabled)
+    log_action(chat_id, callback.from_user.id, callback.from_user.full_name,
+               "feature_on" if enabled else "feature_off", details=features.FEATURES["message_guard"][0])
+    await render_locks(callback, chat_id)
+    await callback.answer("الحماية شغالة" if enabled else "تم إيقاف الحماية التلقائية")
+
+
+@router.callback_query(F.data.startswith("m:guard_log:"))
+@admin_only
+async def cb_guard_log(callback: CallbackQuery):
+    chat_id = int(callback.data.split(":")[2])
+    session = get_session()
+    try:
+        items = (session.query(ActivityLog).filter_by(chat_id=chat_id, action="auto_delete")
+                 .order_by(ActivityLog.id.desc()).limit(12).all())
+        lines = ["🛡 <b>آخر عمليات الحذف التلقائي في الجروب</b>"]
+        for item in items:
+            when = item.created_at.strftime("%d/%m %H:%M") if item.created_at else ""
+            lines.append(f"• {when} UTC — {html.escape(item.target_name or str(item.target_id))} — {html.escape(item.details or '')}")
+        if not items:
+            lines.append("لا توجد عمليات حذف مسجلة بعد التحديث.")
+    finally:
+        session.close()
+    await _edit(callback, "\n".join(lines), [[("« رجوع للأقفال", f"m:locks:{chat_id}")]])
     await callback.answer()
 
 

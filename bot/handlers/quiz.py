@@ -33,6 +33,11 @@ QUIZ_COMMAND_WORDS = (
 )
 
 
+def _clear_polls(chat_id: int) -> None:
+    for poll_id in [pid for pid, info in ACTIVE_POLLS.items() if info["chat_id"] == chat_id]:
+        ACTIVE_POLLS.pop(poll_id, None)
+
+
 def is_exam_active(chat_id: int) -> bool:
     return chat_id in ACTIVE_EXAMS
 
@@ -89,6 +94,7 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int | None = None, quick: tu
             return error
 
         cancel_event = asyncio.Event()
+        _clear_polls(chat_id)
         ACTIVE_EXAMS[chat_id] = {"cancel_event": cancel_event, "exam_title": exam.title}
         exam_runs.start_run(chat_id, exam.id, exam.title)
 
@@ -132,6 +138,7 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int | None = None, quick: tu
                 "correct_index": correct_index,
                 "question_id": q.id,
                 "difficulty": q.difficulty,
+                "answered": set(),
             }
 
             # بننتظر بمقاطع قصيرة (ثانية بثانية) عشان لو حد وقف الاختبار نلاقي بسرعة
@@ -148,7 +155,7 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int | None = None, quick: tu
                     pass
                 break
 
-        ACTIVE_EXAMS.pop(chat_id, None)
+        _clear_polls(chat_id)
 
         if was_cancelled:
             await bot.send_message(chat_id, "⏹ تم إيقاف الاختبار. هعرض نتائج الأسئلة اللي اتجاوبت لحد دلوقتي 👇")
@@ -160,6 +167,8 @@ async def run_exam(bot: Bot, chat_id: int, exam_id: int | None = None, quick: tu
             return "تم إنهاء الاختبار (محدش جاوب)."
         return "✅ تم إيقاف الاختبار وعرض النتائج الجزئية." if was_cancelled else "✅ خلص الاختبار وتم عرض النتائج."
     finally:
+        _clear_polls(chat_id)
+        LIVE_SCORES.pop(chat_id, None)
         ACTIVE_EXAMS.pop(chat_id, None)
         session.close()
 
@@ -333,6 +342,12 @@ async def on_poll_answer(poll_answer):
     if scores is None:
         return
     user = poll_answer.user
+    if not user or not poll_answer.option_ids:
+        return
+    answered = info.setdefault("answered", set())
+    if user.id in answered:
+        return
+    answered.add(user.id)
     entry = scores.setdefault(str(user.id), {"name": user.full_name, "score": 0})
     correct = bool(poll_answer.option_ids) and poll_answer.option_ids[0] == info["correct_index"]
     if info.get("question_id"):

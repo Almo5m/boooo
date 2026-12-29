@@ -16,7 +16,7 @@ from bot.handlers.dm_common import PENDING, kb, admin_only, user_from_input
 from bot.excel_import import import_questions_from_excel
 from bot.handlers.quiz import run_exam, is_exam_active, stop_exam, post_static_questions
 from bot.points import get_leaderboard, get_badge
-from bot import moderation
+from bot import moderation, word_filter
 from scheduler import schedule_message
 
 router = Router()
@@ -837,7 +837,10 @@ async def render_filters(callback: CallbackQuery, chat_id: int):
         items = session.query(FilterWord).filter_by(chat_id=chat_id).all()
         rows = [[("➕ إضافة", f"m:filter_add:{chat_id}")]]
         for f in items:
-            rows.append([(f.trigger, "m:noop"), ("🗑", f"m:filter_del:{f.id}:{chat_id}")])
+            label = f.trigger or "(فلتر فارغ)"
+            if not word_filter.valid_trigger(f.trigger):
+                label = "⚠️ متوقف: " + label
+            rows.append([(label[:100], "m:noop"), ("🗑", f"m:filter_del:{f.id}:{chat_id}")])
         rows.append([("« رجوع", f"m:group_settings:{chat_id}")])
         text = "🚫 <b>الكلمات الممنوعة</b>" if items else "🚫 <b>الكلمات الممنوعة</b>\n\nمفيش كلمات ممنوعة لسه."
         await callback.message.edit_text(text, reply_markup=kb(rows))
@@ -871,7 +874,7 @@ async def cb_filter_del(callback: CallbackQuery):
     _, _, filter_id, chat_id = callback.data.split(":")
     session = get_session()
     try:
-        f = session.query(FilterWord).filter_by(id=int(filter_id)).first()
+        f = session.query(FilterWord).filter_by(id=int(filter_id), chat_id=int(chat_id)).first()
         if f:
             session.delete(f)
             session.commit()
@@ -1064,7 +1067,7 @@ async def cb_leaderboard_show(callback: CallbackQuery):
 # ---------------- سجل النشاط ----------------
 
 ACTION_LABELS = {
-    "ban": "🚫 حظر", "unban": "✅ رفع حظر", "mute": "🔇 كتم", "unmute": "🔊 فك كتم",
+    "auto_delete": "🛡 حذف تلقائي", "ban": "🚫 حظر", "unban": "✅ رفع حظر", "mute": "🔇 كتم", "unmute": "🔊 فك كتم",
     "kick": "👢 طرد", "warn": "⚠️ تحذير", "reset_warns": "🧹 مسح تحذيرات",
     "pin": "📌 تثبيت", "unpin": "📍 إلغاء تثبيت", "lock": "🔒 قفل", "unlock": "🔓 فتح",
     "filter_add": "🚫➕ إضافة كلمة ممنوعة", "filter_del": "🚫➖ حذف كلمة ممنوعة",
@@ -1085,6 +1088,8 @@ async def cb_activity(callback: CallbackQuery):
             label = ACTION_LABELS.get(log.action, log.action)
             when = log.created_at.strftime("%m-%d %H:%M")
             line = f"{when} — {label} — {html.escape(log.actor_name or '')}"
+            if log.action == "auto_delete":
+                line += f" [جروب {log.chat_id}]"
             if log.target_name:
                 line += f" ← {html.escape(log.target_name)}"
             if log.details:
@@ -1262,18 +1267,13 @@ async def handle_pending_text(message: Message):
         parts = message.text.split("|", maxsplit=1)
         trigger = parts[0].strip().lower()
         reply = parts[1].strip() if len(parts) > 1 else ""
-        if not trigger:
-            await message.answer("اكتب الكلمة على الأقل، بالشكل: الكلمة | الرد")
+        error = word_filter.add_word(pending["chat_id"], trigger, reply)
+        if error:
+            await message.answer(error)
             return
-        session = get_session()
-        try:
-            session.add(FilterWord(chat_id=pending["chat_id"], trigger=trigger, reply=reply))
-            session.commit()
-            log_action(pending["chat_id"], message.from_user.id, message.from_user.full_name, "filter_add", details=trigger)
-        finally:
-            session.close()
+        log_action(pending["chat_id"], message.from_user.id, message.from_user.full_name, "filter_add", details=trigger)
         PENDING.pop(message.from_user.id, None)
-        await message.answer(f"✅ تمت إضافة الكلمة الممنوعة: {trigger}", reply_markup=kb([[("« القائمة الرئيسية", "m:main")]]))
+        await message.answer(f"✅ تمت إضافة الكلمة الممنوعة: {html.escape(trigger)}", reply_markup=kb([[("« القائمة الرئيسية", "m:main")]]))
         return
 
     if action == "add_note":

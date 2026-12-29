@@ -8,7 +8,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
 
 from database import get_session, Admin, BotUser, StudentPoints, Warning
-from bot import locks
+from bot import locks, features
 from bot.bot import OWNER_IDS
 from bot.handlers.arabic_commands import is_group_admin, match_command, resolve_target
 from bot.handlers.welcome import get_or_create_settings
@@ -142,7 +142,7 @@ async def info_router(message: Message, command: str):
     elif command == "date":
         await message.reply(f"📅 {WEEKDAYS[now.weekday()]} {now.day} {MONTHS[now.month - 1]} {now.year}")
     elif command == "locks":
-        await message.reply(locks.locks_status_text(message.chat.id))
+        await message.reply(locks.locks_status_text(message.chat.id) + ("\n\n🛡 الحماية التلقائية شغالة." if features.is_enabled(message.chat.id, "message_guard") else "\n\n⏸ الحماية التلقائية متوقفة."))
     elif command == "id":
         await _show_id(message)
     elif command == "me":

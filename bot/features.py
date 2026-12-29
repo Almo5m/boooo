@@ -4,6 +4,8 @@ from bot.text_utils import normalize_arabic
 
 # المفتاح ← (الاسم العربي، شغالة افتراضيًا؟)
 FEATURES: dict[str, tuple[str, bool]] = {
+    "message_guard": ("الحماية التلقائية", True),
+    "ai_auto": ("التفاعل التلقائي", False),
     "welcome": ("الترحيب", True),
     "captcha": ("التحقق", False),
     "replies": ("الردود", True),

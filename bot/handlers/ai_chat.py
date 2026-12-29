@@ -1,6 +1,6 @@
 from aiogram import Router
 from aiogram.types import Message
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramAPIError
 from bot.ai_engine import get_ai_reply, BOT_PERSONA_NAME
 from bot.formatting import format_ai_reply, to_plain
 from bot.text_utils import contains_phrase
@@ -31,30 +31,27 @@ def _is_direct_question(text: str) -> bool:
     return (stripped.endswith("؟") or stripped.endswith("?")) and len(stripped) <= 200
 
 
+def _addressed(message: Message) -> bool:
+    replied = message.reply_to_message
+    return (
+        any(contains_phrase(message.text or "", trigger) for trigger in TRIGGER_WORDS)
+        or bool(replied and replied.from_user and replied.from_user.id == message.bot.id)
+    )
+
+
 async def is_ai_trigger(message: Message) -> bool:
-    if not message.text:
+    if not message.text or not message.from_user or message.from_user.is_bot or message.text.startswith("/"):
         return False
-    if message.chat.type != "private" and not features.is_enabled(message.chat.id, "ai"):
-        return False
-
-    # رد على رسالة البوت نفسه
-    if message.reply_to_message and message.reply_to_message.from_user:
-        me = await message.bot.me()
-        if message.reply_to_message.from_user.id == me.id:
-            return True
-
-    low = message.text.lower()
-
-    # مناداة صريحة بالاسم
-    if any(contains_phrase(low, trigger) for trigger in TRIGGER_WORDS):
-        return True
-
-    # في الخاص: أي رسالة تتفاعل معاها طالما مش أمر تحكم
     if message.chat.type == "private":
         return True
-
-    # في الجروب: سلام أو سؤال مباشر بس (عشان مايردش على كل حاجة)
-    return _is_greeting(message.text) or _is_direct_question(message.text)
+    if not features.is_enabled(message.chat.id, "ai"):
+        return False
+    if _addressed(message):
+        return True
+    # اختيار صريح لكل جروب. الوضع الهادي لا يتدخل في نقاشات الطلاب.
+    return features.is_enabled(message.chat.id, "ai_auto") and (
+        _is_greeting(message.text) or _is_direct_question(message.text)
+    )
 
 
 TELEGRAM_LIMIT = 4000  # الحد الفعلي 4096، وسايبين هامش أمان
@@ -62,7 +59,6 @@ TELEGRAM_LIMIT = 4000  # الحد الفعلي 4096، وسايبين هامش أ
 
 @router.message(is_ai_trigger)
 async def ai_chat_reply(message: Message):
-    await message.bot.send_chat_action(message.chat.id, "typing")
     user_id = message.from_user.id
     if not is_bot_admin_id(user_id):
         verdict = rate_limit.check(user_id)
@@ -73,20 +69,24 @@ async def ai_chat_reply(message: Message):
 
     replied = message.reply_to_message
     # الأوامر بالكلام العادي بس لما حد ينادي البوت أو يرد عليه في الجروب
-    addressed = message.chat.type != "private" and (
-        any(contains_phrase(message.text, trigger) for trigger in TRIGGER_WORDS)
-        or bool(replied and replied.from_user and replied.from_user.id == message.bot.id)
-    )
+    addressed = message.chat.type != "private" and _addressed(message)
     quoted = (replied.text or replied.caption or "") if replied else ""
     if replied and replied.poll:
         # من غير الشرط ده العضو يقدر يسأل عن الإجابة والاختبار لسه شغال
-        if not replied.poll.is_closed and ACTIVE_EXAMS:
+        bot_quiz = replied.poll.type == "quiz" and replied.from_user and replied.from_user.id == message.bot.id
+        if not replied.poll.is_closed and (message.chat.id in ACTIVE_EXAMS or bot_quiz):
             await message.reply("مش هينفع أقول حاجة عن السؤال والاختبار شغال 😄 اسألني أول ما يخلص.")
             return
         quoted = poll_context.describe(replied.poll)
+    try:
+        await message.bot.send_chat_action(message.chat.id, "typing")
+    except TelegramAPIError:
+        pass
     raw_reply = await get_ai_reply(
         message.chat.id, message.from_user.full_name, message.text,
         quoted=quoted,
+        user_id=user_id,
+        thread_id=message.message_thread_id,
         from_owner=is_owner(message.from_user.id),
         extra_instructions=nl_commands.instructions(user_id) if addressed else "",
     )

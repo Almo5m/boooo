@@ -1,12 +1,9 @@
 import datetime
-import html
 from typing import Any, Awaitable, Callable, Dict
 from aiogram import BaseMiddleware
 from aiogram.types import Message
 from database import get_session, GroupSettings, BotUser
-from bot import locks
-from bot.word_filter import find_banned_word
-from bot.permissions import is_exempt
+from bot.message_guard import enforce
 
 
 class GroupRegistrationMiddleware(BaseMiddleware):
@@ -63,39 +60,9 @@ class GroupRegistrationMiddleware(BaseMiddleware):
 
 
 class LockEnforcerMiddleware(BaseMiddleware):
-    """
-    بتطبّق أقفال الجروب على كل رسالة قبل ما توصل لأي هاندلر: لو الرسالة بتخالف قفل مفعّل
-    وصاحبها مش مستثنى (مشرف/مميز/أدمن تليجرام)، بتتمسح ومابتكملش لباقي البوت.
-    """
+    """تطبيق الحماية المركزية قبل الراوترات دون إسقاط الرسائل عند الفشل."""
 
     async def __call__(self, handler, event: Message, data: Dict[str, Any]) -> Any:
-        if event.chat.type in ("group", "supergroup"):
-            active = locks.get_chat_locks(event.chat.id)
-            if active:
-                key = locks.violated_lock(event, active)
-                if key and not await self._is_exempt(event):
-                    try:
-                        await event.bot.delete_message(event.chat.id, event.message_id)
-                    except Exception:
-                        pass  # البوت مش أدمن أو الرسالة اتمسحت بالفعل
-                    return None
-
-            banned = find_banned_word(event.chat.id, event.text or event.caption or "")
-            if banned and not await self._is_exempt(event):
-                try:
-                    await event.bot.delete_message(event.chat.id, event.message_id)
-                except Exception:
-                    pass
-                if banned.reply:
-                    await event.bot.send_message(event.chat.id, html.escape(banned.reply))
-                return None
+        if await enforce(event):
+            return None
         return await handler(event, data)
-
-    @staticmethod
-    async def _is_exempt(event: Message) -> bool:
-        # أدمن مجهول (بيكتب باسم الجروب نفسه) بيتعامل معاه كأدمن
-        if event.sender_chat and event.sender_chat.id == event.chat.id:
-            return True
-        if not event.from_user:
-            return False
-        return await is_exempt(event.bot, event.chat.id, event.from_user.id)

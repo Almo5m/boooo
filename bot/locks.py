@@ -55,6 +55,12 @@ _ALIASES = {
 # الأقفال القديمة اللي لسه في GroupSettings
 _LEGACY_COLUMNS = {"links": "lock_links", "forward": "lock_forward", "stickers": "lock_stickers"}
 
+# الأقفال الشاملة القديمة غير مؤكدة. نحتفظ بها في قاعدة البيانات لكن لا ننفذها
+# إلا بعد اختيار صريح جديد من مشرف، باستخدام مفتاح تخزين مختلف.
+BROAD_LOCKS = frozenset({"all", "chat"})
+_CONFIRMED_STORAGE = {key: f"confirmed_{key}" for key in BROAD_LOCKS}
+_STORAGE_TO_KEY = {stored: key for key, stored in _CONFIRMED_STORAGE.items()}
+
 LONG_TEXT_LIMIT = 500
 FLOOD_MAX_MESSAGES = 6      # رسائل
 FLOOD_WINDOW = 8            # ثواني
@@ -107,7 +113,9 @@ def get_chat_locks(chat_id: int) -> frozenset:
                 if getattr(gs, column):
                     active.add(key)
         for row in session.query(GroupLock).filter_by(chat_id=chat_id).all():
-            if row.lock_type in LOCKS:
+            if row.lock_type in _STORAGE_TO_KEY:
+                active.add(_STORAGE_TO_KEY[row.lock_type])
+            elif row.lock_type in LOCKS and row.lock_type not in BROAD_LOCKS:
                 active.add(row.lock_type)
     finally:
         session.close()
@@ -120,9 +128,21 @@ def is_locked(chat_id: int, key: str) -> bool:
     return key in get_chat_locks(chat_id)
 
 
-def set_lock(chat_id: int, key: str, value: bool) -> None:
+def suspended_broad_locks(chat_id: int) -> set[str]:
+    session = get_session()
+    try:
+        rows = session.query(GroupLock).filter_by(chat_id=chat_id).all()
+        stored = {row.lock_type for row in rows}
+        return {key for key in BROAD_LOCKS if key in stored and _CONFIRMED_STORAGE[key] not in stored}
+    finally:
+        session.close()
+
+
+def set_lock(chat_id: int, key: str, value: bool, *, confirmed: bool = False) -> None:
     if key not in LOCKS:
         raise ValueError(f"قفل غير معروف: {key}")
+    if value and key in BROAD_LOCKS and not confirmed:
+        raise ValueError("القفل الشامل يحتاج تأكيدًا صريحًا")
     session = get_session()
     try:
         if key in _LEGACY_COLUMNS:
@@ -132,9 +152,12 @@ def set_lock(chat_id: int, key: str, value: bool) -> None:
                 session.add(gs)
             setattr(gs, _LEGACY_COLUMNS[key], value)
         else:
-            session.query(GroupLock).filter_by(chat_id=chat_id, lock_type=key).delete()
+            stored_key = _CONFIRMED_STORAGE.get(key, key)
+            session.query(GroupLock).filter(
+                GroupLock.chat_id == chat_id, GroupLock.lock_type.in_({key, stored_key})
+            ).delete(synchronize_session=False)
             if value:
-                session.add(GroupLock(chat_id=chat_id, lock_type=key))
+                session.add(GroupLock(chat_id=chat_id, lock_type=stored_key))
         session.commit()
     finally:
         session.close()
@@ -146,6 +169,9 @@ def locks_status_text(chat_id: int) -> str:
     lines = ["🔐 <b>حالة الأقفال:</b>\n"]
     for key, name in LOCKS.items():
         lines.append(f"{'🔒' if key in active else '🔓'} {name}")
+    suspended = suspended_broad_locks(chat_id)
+    if suspended:
+        lines.append("\n⚠️ أقفال قديمة غير مؤكدة (لا تنفّذ): " + "، ".join(LOCKS[k] for k in sorted(suspended)))
     return "\n".join(lines)
 
 
@@ -153,7 +179,8 @@ def locks_status_text(chat_id: int) -> str:
 
 _URL_RE = re.compile(r"(https?://|www\.|t\.me/|telegram\.me/)", re.IGNORECASE)
 _USERNAME_RE = re.compile(r"@[A-Za-z0-9_]{4,}")
-_PERSIAN_RE = re.compile(r"[\u067E\u0686\u0698\u06AF\u06CC\u06A9]")  # پ چ ژ گ ی ک
+# ي/ك الفارسيتان (ی/ک) ممكن تظهران في كتابة عربية عادية بسبب لوحة المفاتيح.
+_PERSIAN_RE = re.compile(r"[\u067E\u0686\u0698\u06AF]")  # پ چ ژ گ
 
 _SERVICE_ATTRS = (
     "new_chat_members", "left_chat_member", "new_chat_title", "new_chat_photo",
@@ -231,7 +258,7 @@ def check_flood(chat_id: int, user_id: int, text: str) -> bool:
     return False
 
 
-def violated_lock(message, locks: frozenset) -> str | None:
+def violated_lock(message, locks: frozenset, *, check_repetition: bool = True) -> str | None:
     """بترجع مفتاح أول قفل اتخالف في الرسالة دي، أو None لو مفيش مخالفة."""
     if not locks or is_service_message(message):
         return None
@@ -240,6 +267,6 @@ def violated_lock(message, locks: frozenset) -> str | None:
     for key, predicate in _PREDICATES.items():
         if key in locks and key != "all" and predicate(message):
             return key
-    if "flood" in locks and message.from_user and check_flood(message.chat.id, message.from_user.id, _text(message)):
+    if check_repetition and "flood" in locks and message.from_user and check_flood(message.chat.id, message.from_user.id, _text(message)):
         return "flood"
     return None
