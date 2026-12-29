@@ -97,6 +97,7 @@ OWNER_NOTE = "\nالرسالة الأخيرة من صاحب البوت: نفّذ
 async def get_ai_reply(
     chat_id: int, user_name: str, user_message: str, quoted: str = "", from_owner: bool = False,
     extra_instructions: str = "", *, user_id: int | None = None, thread_id: int | None = None,
+    history_limit: int = 16, response_tokens: int = 800,
 ) -> str:
     # لا تشارك سياقًا لو المستدعي ملحقش يحدد هوية الطالب.
     history = _context_for(chat_id, user_id, thread_id) if user_id is not None else deque(maxlen=16)
@@ -131,7 +132,7 @@ async def get_ai_reply(
             "لو السؤال دراسي عام تجاهل المسارات غير المطلوبة.\n" + knowledge.context
         )
     messages = [{"role": "system", "content": system}]
-    for role, content in history:
+    for role, content in list(history)[-max(1, min(history_limit, 16)):]:
         messages.append({"role": role, "content": content})
     prompt = f"{user_name}: {user_message}"
     if quoted:
@@ -149,7 +150,7 @@ async def get_ai_reply(
         "model": MODEL,
         "messages": messages,
         "temperature": 0.5,
-        "max_tokens": 800,
+        "max_tokens": min(800, max(100, response_tokens)),
     }
     if AI_PROVIDER == "gemini":
         del payload["temperature"]

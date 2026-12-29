@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, Message
 
 from database import log_action
 from bot import countdown, features, rate_limit, study
-from bot.permissions import is_bot_admin_id
+from bot.permissions import can_access_panel
 from bot.ai_engine import get_ai_reply
 from bot.formatting import format_ai_reply
 from bot.handlers.arabic_commands import is_group_admin, match_command
@@ -59,7 +59,7 @@ async def handle(message: Message, parsed: tuple[str, str]):
     if command == "countdown":
         await message.reply(countdown.status_text(chat_id))
     elif command == "set_date":
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "education"):
             return
         day = countdown.parse_date(argument)
         if day < countdown.today():
@@ -72,7 +72,7 @@ async def handle(message: Message, parsed: tuple[str, str]):
         if not features.is_enabled(chat_id, "ai"):
             await message.reply("الذكاء متعطل في الجروب ده.")
             return
-        if not is_bot_admin_id(user.id) and rate_limit.check(user.id) != "ok":
+        if not can_access_panel(user.id) and rate_limit.check(user.id) != "ok":
             await message.reply(rate_limit.LIMIT_MESSAGE)
             return
         await message.bot.send_chat_action(chat_id, "typing")
@@ -106,7 +106,7 @@ async def _left_or_end(message: Message, command: str):
         await message.reply(f"⏳ باقي على {what}: {study.minutes_left(active)} دقيقة")
     elif active.phase != "study":
         await message.reply("الجلسة خلصت خلاص، دي الراحة.")
-    elif active.starter_id == message.from_user.id or await is_group_admin(message):
+    elif active.starter_id == message.from_user.id or await is_group_admin(message, "education"):
         await study.finish(message.bot, chat_id)
     else:
         await message.reply("اللي بدأ الجلسة أو المشرف بس يقدر ينهيها.")

@@ -231,7 +231,7 @@ async def quiz_router(message: Message):
     cmd, rest = match_command(text, QUIZ_COMMAND_WORDS)
 
     if cmd in QUICK_EXAM_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "education"):
             return
         words = rest.split()
         count = int(words.pop()) if words and words[-1].isdecimal() else QUICK_EXAM_DEFAULT
@@ -244,7 +244,7 @@ async def quiz_router(message: Message):
         return
 
     if cmd in START_EXAM_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "education"):
             return
         arg = rest.strip()
         if not arg.isdigit():
@@ -256,7 +256,7 @@ async def quiz_router(message: Message):
         return
 
     if cmd in STOP_EXAM_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "education"):
             return
         if stop_exam(message.chat.id):
             await message.reply("⏹ جاري إيقاف الاختبار...")
@@ -265,7 +265,7 @@ async def quiz_router(message: Message):
         return
 
     if cmd in STATIC_QUESTIONS_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "education"):
             return
         arg = rest.strip()
         if not arg.isdigit():

@@ -12,7 +12,7 @@ from bot import locks, features
 from bot.bot import OWNER_IDS
 from bot.handlers.arabic_commands import is_group_admin, match_command, resolve_target
 from bot.handlers.welcome import get_or_create_settings
-from bot.permissions import rank_of, list_vips
+from bot.permissions import rank_of, list_vips, can_access_panel
 from bot.points import get_badge
 from bot.text_utils import normalize_arabic
 
@@ -90,7 +90,7 @@ async def _show_me(message: Message):
 
 
 async def _show_link(message: Message):
-    if not await is_group_admin(message):
+    if not await is_group_admin(message, "groups"):
         return
     chat_id = message.chat.id
     if chat_id not in _invite_links:
@@ -125,6 +125,8 @@ async def _show_admins(message: Message):
         owner_names = [u.name for u in owners if u.name] or ["المالك"]
         admin_names = []
         for admin in session.query(Admin).all():
+            if not can_access_panel(admin.user_id):
+                continue
             known = session.query(BotUser).filter_by(user_id=admin.user_id).first()
             admin_names.append(admin.name or (known.name if known else "") or "مشرف")
     finally:

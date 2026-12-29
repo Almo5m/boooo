@@ -6,19 +6,19 @@ from aiogram.exceptions import TelegramAPIError
 from sqlalchemy import func
 from database import get_session, Warning, BotUser, log_action
 from bot.handlers.welcome import get_or_create_settings
-from bot.permissions import is_bot_admin_id, add_vip, remove_vip, list_vips
+from bot.permissions import is_bot_admin_id, has_permission, add_vip, remove_vip, list_vips
 from bot import features, moderation
 
 router = Router()
 esc = html.escape
 
 
-async def is_group_admin(message: Message) -> bool:
+async def is_group_admin(message: Message, permission: str = "moderation") -> bool:
     """
     التحكم في البوت مقصور على المالك (OWNER_IDS) والمشرفين المضافين من الخاص،
     مش أي أدمن تليجرام عادي في الجروب.
     """
-    return bool(message.from_user) and is_bot_admin_id(message.from_user.id)
+    return bool(message.from_user) and not message.from_user.is_bot and has_permission(message.from_user.id, permission)
 
 
 def match_command(text: str, known_commands: set) -> tuple:
@@ -182,7 +182,8 @@ async def arabic_admin_router(message: Message):
         return
 
     # ----- باقي الأوامر للمالك والمشرفين بس -----
-    if not await is_group_admin(message):
+    permission = "groups" if cmd in (SET_RULES_WORDS | SET_WELCOME_WORDS | ADD_VIP_WORDS | DEL_VIP_WORDS | LIST_VIP_WORDS) else "moderation"
+    if not await is_group_admin(message, permission):
         return
 
     try:

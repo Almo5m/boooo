@@ -7,7 +7,7 @@ from aiogram import Router, F
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from database import log_action
-from bot import captcha, features, transcribe
+from bot import captcha, features, transcribe, private_quota
 from bot.backup import export_backup
 from bot.bot import is_owner
 from bot.handlers.arabic_commands import is_group_admin, match_command
@@ -54,7 +54,7 @@ def is_feature_command(message: Message) -> bool:
 
 @router.message(is_feature_command)
 async def toggle_feature(message: Message):
-    if not await is_group_admin(message):
+    if not await is_group_admin(message, "groups"):
         return
     cmd, rest = match_command(message.text, ENABLE_WORDS | DISABLE_WORDS)
     key, enabled = features.find_feature(rest), cmd in ENABLE_WORDS
@@ -105,6 +105,11 @@ async def transcribe_reply(message: Message):
     if now - _last_use.get(user_id, -COOLDOWN_SECONDS) < COOLDOWN_SECONDS:
         await message.reply("استنى شوية قبل ما تطلب تفريغ تاني.")
         return
+    if message.chat.type == "private":
+        verdict = private_quota.reserve(user_id, personal_exempt=is_owner(user_id))
+        if verdict != "ok":
+            await message.reply("الأسئلة الحرة أو رصيد الخاص مش متاح دلوقتي. اكتب /menu للأسئلة الجاهزة.")
+            return
     _last_use[user_id] = now
 
     file = await message.bot.get_file(media.file_id)

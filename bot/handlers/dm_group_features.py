@@ -9,7 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from database import log_action, get_session, ActivityLog
 from bot import auto_replies, features, locks
-from bot.handlers.dm_common import PENDING, kb, admin_only, user_from_input
+from bot.handlers.dm_common import PENDING, kb, admin_only, user_from_input, pending_allowed
 from bot.permissions import is_bot_admin_id, add_vip, remove_vip, list_vips
 
 router = Router()
@@ -54,14 +54,14 @@ async def render_locks(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:locks:"))
-@admin_only
+@admin_only("groups")
 async def cb_locks(callback: CallbackQuery):
     await render_locks(callback, int(callback.data.split(":")[2]))
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("m:lock_t:"))
-@admin_only
+@admin_only("groups")
 async def cb_lock_toggle(callback: CallbackQuery):
     _, _, key, raw_chat_id = callback.data.split(":")
     chat_id = int(raw_chat_id)
@@ -86,7 +86,7 @@ async def cb_lock_toggle(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:lock_confirm:"))
-@admin_only
+@admin_only("groups")
 async def cb_lock_confirmation(callback: CallbackQuery):
     _, _, key, raw_chat_id, nonce = callback.data.split(":")
     chat_id = int(raw_chat_id)
@@ -102,7 +102,7 @@ async def cb_lock_confirmation(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:guard_set:"))
-@admin_only
+@admin_only("groups")
 async def cb_guard_set(callback: CallbackQuery):
     _, _, value, raw_chat_id = callback.data.split(":")
     if value not in {"0", "1"}:
@@ -117,7 +117,7 @@ async def cb_guard_set(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:guard_log:"))
-@admin_only
+@admin_only("groups")
 async def cb_guard_log(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     session = get_session()
@@ -148,14 +148,14 @@ async def render_features(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:features:"))
-@admin_only
+@admin_only("groups")
 async def cb_features(callback: CallbackQuery):
     await render_features(callback, int(callback.data.split(":")[2]))
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("m:feat_t:"))
-@admin_only
+@admin_only("groups")
 async def cb_feature_toggle(callback: CallbackQuery):
     _, _, key, raw_chat_id = callback.data.split(":")
     chat_id = int(raw_chat_id)
@@ -182,14 +182,14 @@ async def render_vips(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:vips:"))
-@admin_only
+@admin_only("groups")
 async def cb_vips(callback: CallbackQuery):
     await render_vips(callback, int(callback.data.split(":")[2]))
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("m:vip_add:"))
-@admin_only
+@admin_only("groups")
 async def cb_vip_add(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "add_vip", "chat_id": chat_id}
@@ -198,7 +198,7 @@ async def cb_vip_add(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:vip_del:"))
-@admin_only
+@admin_only("groups")
 async def cb_vip_del(callback: CallbackQuery):
     _, _, chat_id, user_id = callback.data.split(":")
     if remove_vip(int(chat_id), int(user_id)):
@@ -219,14 +219,14 @@ async def render_replies(callback: CallbackQuery, chat_id: int):
 
 
 @router.callback_query(F.data.startswith("m:replies:"))
-@admin_only
+@admin_only("groups")
 async def cb_replies(callback: CallbackQuery):
     await render_replies(callback, int(callback.data.split(":")[2]))
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("m:reply_add:"))
-@admin_only
+@admin_only("groups")
 async def cb_reply_add(callback: CallbackQuery):
     chat_id = int(callback.data.split(":")[2])
     PENDING[callback.from_user.id] = {"action": "add_auto_reply", "chat_id": chat_id}
@@ -235,7 +235,7 @@ async def cb_reply_add(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("m:reply_del:"))
-@admin_only
+@admin_only("groups")
 async def cb_reply_del(callback: CallbackQuery):
     _, _, reply_id, chat_id = callback.data.split(":")
     if auto_replies.remove_reply_by_id(int(chat_id), int(reply_id)):
@@ -251,13 +251,17 @@ def has_feature_input(message: Message) -> bool:
     if message.chat.type != "private" or (message.text or "").startswith("/"):
         return False
     pending = PENDING.get(message.from_user.id)
-    return bool(pending) and pending["action"] in _ACTIONS and is_bot_admin_id(message.from_user.id)
+    return bool(pending) and pending["action"] in _ACTIONS 
 
 
 @router.message(has_feature_input)
 async def handle_feature_input(message: Message):
     actor = message.from_user
     pending = PENDING[actor.id]
+    if not pending_allowed(actor.id, pending):
+        PENDING.pop(actor.id, None)
+        await message.answer("العملية اتلغت لأن الصلاحية مش متاحة.")
+        return
     chat_id = pending["chat_id"]
 
     if pending["action"] == "add_vip":

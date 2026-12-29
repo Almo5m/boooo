@@ -19,7 +19,7 @@ def is_schedule_command(message: Message) -> bool:
 
 @router.message(is_schedule_command)
 async def schedule_router(message: Message):
-    if not await is_group_admin(message):
+    if not await is_group_admin(message, "publishing"):
         return
     text = message.text.strip()
     cmd, rest = match_command(text, SCHEDULE_CMD_WORDS)

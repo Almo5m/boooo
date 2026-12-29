@@ -2,7 +2,7 @@ import os
 import datetime
 from sqlalchemy import (
     create_engine, Column, Integer, BigInteger, String, Text, Boolean,
-    DateTime, ForeignKey
+    DateTime, ForeignKey, UniqueConstraint
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from dotenv import load_dotenv
@@ -296,3 +296,39 @@ class Mistake(Base):
     id = Column(Integer, primary_key=True)
     user_id = Column(BigInteger, index=True)
     question_id = Column(Integer)
+
+
+class AdminAccess(Base):
+    """Explicit delegable permissions; absent row = legacy full admin (never owner)."""
+    __tablename__ = "admin_access"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(BigInteger, unique=True, index=True, nullable=False)
+    permissions = Column(Text, nullable=False, default="[]")
+
+
+class BotSetting(Base):
+    __tablename__ = "bot_settings"
+    id = Column(Integer, primary_key=True)
+    key = Column(String, unique=True, nullable=False)
+    value = Column(String, nullable=False)
+
+
+class PrivateUsage(Base):
+    """Daily aggregate counters; user_id=0 is the total across private users."""
+    __tablename__ = "private_usage"
+    __table_args__ = (UniqueConstraint("day", "user_id", name="uq_private_usage_day_user"),)
+    id = Column(Integer, primary_key=True)
+    day = Column(String(10), index=True, nullable=False)
+    user_id = Column(BigInteger, nullable=False)
+    count = Column(Integer, nullable=False, default=0)
+
+
+class SupportFAQ(Base):
+    """Owner-edited static FAQ entries, including overrides of shipped defaults."""
+    __tablename__ = "support_faq"
+    id = Column(Integer, primary_key=True)
+    key = Column(String, unique=True, nullable=False)
+    category = Column(String, nullable=False)
+    title = Column(String, nullable=False)
+    answer = Column(Text, nullable=False)
+    enabled = Column(Boolean, nullable=False, default=True)

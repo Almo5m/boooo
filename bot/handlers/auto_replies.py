@@ -38,7 +38,7 @@ async def reply_command(message: Message):
         await message.reply(f"💬 <b>الردود التلقائية:</b>\n{body}" if items else "مفيش ردود تلقائية لسه.")
         return
 
-    if not await is_group_admin(message):
+    if not await is_group_admin(message, "groups"):
         return
     actor = message.from_user
 

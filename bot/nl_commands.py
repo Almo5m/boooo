@@ -8,7 +8,7 @@ import re
 from aiogram.types import Message
 
 from database import get_session, Exam, Subject
-from bot.permissions import is_bot_admin_id
+from bot.permissions import has_permission
 
 PREFIX = "CMD:"
 
@@ -38,7 +38,7 @@ _COMMANDS = [
 
 def instructions(user_id: int) -> str:
     """التعليمات اللي بتتضاف للذكاء لما حد ينادي البوت في الجروب."""
-    is_admin = is_bot_admin_id(user_id)
+    is_admin = has_permission(user_id, "education")
     allowed = "\n".join(f"- {shape}" for shape, _, admin_only in _COMMANDS if is_admin or not admin_only)
     session = get_session()
     try:
@@ -70,7 +70,7 @@ def _is_allowed(command: str, user_id: int) -> bool | None:
     """None = أمر غير معروف، False = للمشرفين بس."""
     for _, pattern, admin_only in _COMMANDS:
         if re.fullmatch(pattern, command):
-            return not admin_only or is_bot_admin_id(user_id)
+            return not admin_only or has_permission(user_id, "education")
     return None
 
 

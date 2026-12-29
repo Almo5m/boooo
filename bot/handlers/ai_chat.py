@@ -6,9 +6,11 @@ from bot.formatting import format_ai_reply, to_plain
 from bot.text_utils import contains_phrase
 from bot import features
 from bot.bot import is_owner
-from bot import app_knowledge, nl_commands, poll_context, rate_limit
+from bot import ai_engine, app_knowledge, nl_commands, poll_context, rate_limit, private_quota
 from bot.handlers.quiz import ACTIVE_EXAMS
-from bot.permissions import is_bot_admin_id
+from bot.permissions import can_access_panel
+from bot.handlers.dm_common import kb
+from bot.handlers.student_support import quota_text
 
 router = Router()
 
@@ -60,11 +62,21 @@ TELEGRAM_LIMIT = 4000  # الحد الفعلي 4096، وسايبين هامش أ
 @router.message(is_ai_trigger)
 async def ai_chat_reply(message: Message):
     user_id = message.from_user.id
-    if not is_bot_admin_id(user_id):
+    private = message.chat.type == "private"
+    config = private_quota.get_settings() if private else None
+    menu = kb([[("❓ أسئلة جاهزة", "s:faq"), ("⌂ القائمة", "s:home")]]) if private else None
+    if private:
+        if not config.enabled:
+            await message.reply("الأسئلة الحرة متوقفة مؤقتًا. الأسئلة الجاهزة متاحة من القائمة.", reply_markup=menu)
+            return
+        if len(message.text) > config.max_chars:
+            await message.reply(f"اختصر السؤال لحد {config.max_chars} حرف، أو اسأل عن نقطة واحدة.", reply_markup=menu)
+            return
+    if not (is_owner(user_id) if private else can_access_panel(user_id)):
         verdict = rate_limit.check(user_id)
         if verdict != "ok":
             if verdict == "warn":
-                await message.reply(rate_limit.LIMIT_MESSAGE)
+                await message.reply(rate_limit.LIMIT_MESSAGE, reply_markup=menu)
             return
 
     replied = message.reply_to_message
@@ -81,6 +93,21 @@ async def ai_chat_reply(message: Message):
             await message.reply("مش هينفع أقول حاجة عن السؤال والاختبار شغال 😄 اسألني أول ما يخلص.")
             return
         quoted = poll_context.describe(replied.poll)
+    if private and ai_engine.API_KEY:
+        verdict = private_quota.reserve(user_id, personal_exempt=is_owner(user_id))
+        if verdict != "ok":
+            text = {
+                "user": "خلصت حصتك من الأسئلة الحرة النهارده. هتتجدد منتصف الليل بتوقيت القاهرة.",
+                "global": "الحد العام للأسئلة الحرة خلص النهارده.",
+                "disabled": "الأسئلة الحرة متوقفة مؤقتًا.",
+            }.get(verdict, "مش قادر أتأكد من رصيدك دلوقتي.")
+            await message.reply(text + " تقدر تستخدم الأسئلة الجاهزة بدون خصم.", reply_markup=menu)
+            return
+    if private:
+        quoted = quoted[:700]
+    instructions = nl_commands.instructions(user_id) if allow_commands else ""
+    if private and config.support_only:
+        instructions += "\nالمحادثة الخاصة مخصصة أساسًا لدعم تطبيق طالب علم. ساعد في أسئلة الاستخدام وتنظيم الدراسة المرتبط بالتطبيق، ولو موضوع غير مرتبط اختصر ووجّه الطالب للمساعدة عن التطبيق."
     try:
         await message.bot.send_chat_action(message.chat.id, "typing")
     except TelegramAPIError:
@@ -91,26 +118,31 @@ async def ai_chat_reply(message: Message):
         user_id=user_id,
         thread_id=message.message_thread_id,
         from_owner=is_owner(message.from_user.id),
-        extra_instructions=nl_commands.instructions(user_id) if allow_commands else "",
+        extra_instructions=instructions,
+        history_limit=6 if private else 16,
+        response_tokens=500 if private else 800,
     )
     command = nl_commands.parse(raw_reply)
     if command:
         if allow_commands:
             await nl_commands.execute(message, command)
-        elif app_question:
-            await message.reply("ماقدرش أنفّذ تغيير داخل تطبيق طالب علم من تليجرام. ممكن أشرح لك الخطوات لو تحدد اللي عايز تعمله.")
+        elif app_question or private:
+            await message.reply("ماقدرش أنفّذ تغيير داخل تطبيق طالب علم من تليجرام. ممكن أشرح لك الخطوات لو تحدد اللي عايز تعمله.", reply_markup=menu)
         return
     formatted = format_ai_reply(raw_reply)
+    if private:
+        formatted += "\n\n" + quota_text(user_id)
 
     # رد طويل: بنبعته نص عادي مقسّم عشان وسوم HTML مايتقطعش نصها
     if len(formatted) > TELEGRAM_LIMIT:
         plain = to_plain(formatted)
         for i in range(0, len(plain), TELEGRAM_LIMIT):
-            await message.reply(plain[i:i + TELEGRAM_LIMIT], parse_mode=None)
+            await message.reply(plain[i:i + TELEGRAM_LIMIT], parse_mode=None,
+                                reply_markup=menu if i + TELEGRAM_LIMIT >= len(plain) else None)
         return
 
     try:
-        await message.reply(formatted)
+        await message.reply(formatted, reply_markup=menu)
     except TelegramBadRequest:
         # لو تليجرام مقدرش يقرا التنسيق لأي سبب، نبعت الرد كنص عادي بدل ما الطالب مايستلمش حاجة
-        await message.reply(to_plain(formatted), parse_mode=None)
+        await message.reply(to_plain(formatted), parse_mode=None, reply_markup=menu)

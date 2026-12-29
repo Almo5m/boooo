@@ -45,7 +45,7 @@ async def filter_control_router(message: Message):
     rest = rest.strip()
 
     if cmd in ADDFILTER_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "groups"):
             return
         parts = rest.split(maxsplit=1)
         if not parts:
@@ -61,7 +61,7 @@ async def filter_control_router(message: Message):
         return
 
     if cmd in DELFILTER_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "groups"):
             return
         if not rest:
             await message.reply("استخدم: احذف كلمة ممنوعة [الكلمة]")
@@ -73,7 +73,7 @@ async def filter_control_router(message: Message):
         return
 
     if cmd in SAVE_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "groups"):
             return
         parts = rest.split(maxsplit=1)
         if len(parts) < 2:
@@ -105,7 +105,7 @@ async def filter_control_router(message: Message):
         return
 
     if cmd in LOCK_WORDS or cmd in UNLOCK_WORDS:
-        if not await is_group_admin(message):
+        if not await is_group_admin(message, "groups"):
             return
         key, confirmed = _parse_lock(rest)
         locking = cmd in LOCK_WORDS
